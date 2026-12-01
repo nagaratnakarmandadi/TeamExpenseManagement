@@ -7,6 +7,8 @@ public record SuggestedSettlementDTO(
         String payerName,
         Long payeeId,
         String payeeName,
-        BigDecimal amount
+        BigDecimal amount,
+        String payeeUpiId,
+        String upiDeepLink
 ) {
 }

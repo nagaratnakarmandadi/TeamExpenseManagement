@@ -2,9 +2,13 @@ package com.vcube.teamexpensemanager.serviceImpl;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -80,9 +84,20 @@ public class SettlementServiceImpl implements SettlementService {
     @Override
     @Transactional(readOnly = true)
     public List<SuggestedSettlementDTO> getSuggestedSettlements(Long eventId) {
+        Event event = eventRepository.findById(eventId)
+                .orElseThrow(() -> new ResourceNotFoundException("Event with ID " + eventId + " not found"));
+
         List<MemberBalanceDTO> balances = balanceService.calculateEventBalances(eventId);
 
-        // Internal mutable container for the debt simplification algorithm
+        Map<Long, String> upiMap = new HashMap<>();
+        for (MemberBalanceDTO b : balances) {
+            userRepository.findById(b.userId()).ifPresent(u -> {
+                if (u.getUpiId() != null && !u.getUpiId().isBlank()) {
+                    upiMap.put(u.getId(), u.getUpiId());
+                }
+            });
+        }
+
         class BalanceNode {
             final Long userId;
             final String userName;
@@ -108,8 +123,8 @@ public class SettlementServiceImpl implements SettlementService {
 
         List<SuggestedSettlementDTO> suggestions = new ArrayList<>();
 
-        int i = 0; // debtor index
-        int j = 0; // creditor index
+        int i = 0;
+        int j = 0;
 
         while (i < debtors.size() && j < creditors.size()) {
             BalanceNode debtor = debtors.get(i);
@@ -118,12 +133,17 @@ public class SettlementServiceImpl implements SettlementService {
             BigDecimal settleAmount = debtor.amount.min(creditor.amount).setScale(2, RoundingMode.HALF_UP);
 
             if (settleAmount.compareTo(new BigDecimal("0.00")) > 0) {
+                String payeeUpi = upiMap.get(creditor.userId);
+                String deepLink = buildUpiDeepLink(payeeUpi, creditor.userName, settleAmount, event.getEventName());
+
                 suggestions.add(new SuggestedSettlementDTO(
                         debtor.userId,
                         debtor.userName,
                         creditor.userId,
                         creditor.userName,
-                        settleAmount
+                        settleAmount,
+                        payeeUpi,
+                        deepLink
                 ));
             }
 
@@ -139,5 +159,15 @@ public class SettlementServiceImpl implements SettlementService {
         }
 
         return suggestions;
+    }
+
+    private String buildUpiDeepLink(String upiId, String payeeName, BigDecimal amount, String eventName) {
+        if (upiId == null || upiId.isBlank()) {
+            return null;
+        }
+        String encodedName = URLEncoder.encode(payeeName != null ? payeeName : "Payee", StandardCharsets.UTF_8);
+        String encodedNote = URLEncoder.encode("Settle " + (eventName != null ? eventName : "TeamExpense"), StandardCharsets.UTF_8);
+        return String.format("upi://pay?pa=%s&pn=%s&am=%s&cu=INR&tn=%s",
+                upiId.trim(), encodedName, amount.toPlainString(), encodedNote);
     }
 }

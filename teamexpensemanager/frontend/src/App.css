@@ -639,6 +639,12 @@
   color: #065f46;
 }
 
+.alert-warning {
+  background-color: #FFFBEB;
+  border: 1px solid #FDE68A;
+  color: #92400E;
+}
+
 /* Animations */
 @keyframes fadeIn {
   from { opacity: 0; }
@@ -652,4 +658,33 @@
 
 @keyframes spin {
   to { transform: rotate(360deg); }
+}
+
+/* Print / PDF Report Export Rules */
+@media print {
+  .sidebar-aside,
+  .top-navbar,
+  .page-actions,
+  .no-print {
+    display: none !important;
+  }
+
+  .main-content {
+    margin-left: 0 !important;
+  }
+
+  .page-wrapper {
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .card {
+    break-inside: avoid;
+    box-shadow: none !important;
+    border: 1px solid #CBD5E1 !important;
+  }
+
+  body {
+    background: #FFFFFF !important;
+  }
 }

@@ -268,6 +268,8 @@ export default function Users() {
                         <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{user.name}</div>
                         <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
                           {user.email === currentUser?.email ? '(Current Session)' : 'Registered User'}
+                          {user.department ? ` • ${user.department}` : ''}
+                          {user.upiId ? ` • UPI: ${user.upiId}` : ''}
                         </div>
                       </div>
                     </div>

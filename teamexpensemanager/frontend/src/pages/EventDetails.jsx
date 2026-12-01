@@ -1,37 +1,52 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { 
-  ArrowLeft, 
-  MapPin, 
-  Users as UsersIcon, 
-  Receipt, 
-  UserPlus, 
-  UserMinus, 
-  Plus, 
-  Calendar, 
-  AlertCircle, 
-  CheckCircle2, 
+import {
+  ArrowLeft,
+  MapPin,
+  Users as UsersIcon,
+  Receipt,
+  UserPlus,
+  UserMinus,
+  Plus,
+  Calendar,
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
   X,
-  CreditCard,
   DollarSign,
   Scale,
   ArrowRightLeft,
   History,
   Check,
-  Send
+  Edit3,
+  Paperclip,
+  Mail,
+  QrCode,
+  ShieldCheck,
+  ThumbsUp,
+  ThumbsDown,
+  Copy
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { eventService } from '../services/eventService';
 import { expenseService } from '../services/expenseService';
 import { userService } from '../services/userService';
+import { authService } from '../services/authService';
 import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Loading from '../components/Loading';
 import Badge from '../components/Badge';
 import SplitCalculator from '../components/SplitCalculator';
+import ReceiptAttachmentsModal from '../components/ReceiptAttachmentsModal';
+
+const EVENT_TYPES = ['TEAM_PROJECT', 'TRIP', 'OFFSITE', 'DINNER', 'HOUSEHOLD', 'DEPARTMENT', 'OTHER'];
+const EVENT_STATUSES = ['DRAFT', 'ACTIVE', 'COMPLETED', 'ARCHIVED'];
 
 export default function EventDetails() {
   const { id } = useParams();
   const eventId = Number(id);
+  const currentUser = authService.getUser();
+  const canApprove = currentUser?.role === 'ADMIN' || currentUser?.role === 'MANAGER';
 
   const [event, setEvent] = useState(null);
   const [expenses, setExpenses] = useState([]);
@@ -39,21 +54,41 @@ export default function EventDetails() {
   const [balances, setBalances] = useState([]);
   const [suggestedSettlements, setSuggestedSettlements] = useState([]);
   const [settlementsHistory, setSettlementsHistory] = useState([]);
+  const [budgetSummary, setBudgetSummary] = useState(null);
+  const [invitations, setInvitations] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Active Tab
-  const [activeTab, setActiveTab] = useState('expenses'); // expenses, balances, settle, settlements, members
+  const [activeTab, setActiveTab] = useState('expenses');
+
+  // Edit Event Modal (Phase 5 & 6)
+  const [isEditEventOpen, setIsEditEventOpen] = useState(false);
+  const [editEventForm, setEditEventForm] = useState({
+    eventName: '',
+    location: '',
+    description: '',
+    eventType: 'TEAM_PROJECT',
+    status: 'ACTIVE',
+    startDate: '',
+    endDate: '',
+    budget: '',
+  });
+  const [isSavingEvent, setIsSavingEvent] = useState(false);
 
   // Add Member Modal
   const [isAddMemberModalOpen, setIsAddMemberModalOpen] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState('');
   const [isAddingMember, setIsAddingMember] = useState(false);
 
+  // Invite by Email Modal (Phase 9)
+  const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
+  const [inviteForm, setInviteForm] = useState({ email: '', message: '' });
+  const [isSendingInvite, setIsSendingInvite] = useState(false);
+
   // Remove Member Confirm
   const [memberToRemove, setMemberToRemove] = useState(null);
   const [isRemovingMember, setIsRemovingMember] = useState(false);
 
-  // Add Expense Modal with Splits
+  // Add Expense Modal with Splits, Tax/GSTIN & Optional Receipt (Phase 2, 7, 9, 10)
   const [isAddExpenseModalOpen, setIsAddExpenseModalOpen] = useState(false);
   const [newExpense, setNewExpense] = useState({
     description: '',
@@ -61,10 +96,24 @@ export default function EventDetails() {
     category: 'Food',
     expenseDate: new Date().toISOString().split('T')[0],
     userId: '',
+    vendorName: '',
+    gstin: '',
+    invoiceNumber: '',
+    isReimbursable: true,
+    requireApproval: false,
   });
+  const [receiptFile, setReceiptFile] = useState(null);
   const [splitData, setSplitData] = useState({ splitType: 'EQUAL', splits: [], isValid: true, error: null });
   const [expenseFormErrors, setExpenseFormErrors] = useState({});
   const [isSubmittingExpense, setIsSubmittingExpense] = useState(false);
+
+  // Receipt Attachments Modal (Phase 7)
+  const [receiptsExpense, setReceiptsExpense] = useState(null);
+
+  // Reject Expense Modal (Phase 9)
+  const [rejectTarget, setRejectTarget] = useState(null);
+  const [rejectionReason, setRejectionReason] = useState('');
+  const [isProcessingApproval, setIsProcessingApproval] = useState(false);
 
   // Settle Up Modal
   const [isSettleModalOpen, setIsSettleModalOpen] = useState(false);
@@ -78,7 +127,9 @@ export default function EventDetails() {
   });
   const [isSubmittingSettle, setIsSubmittingSettle] = useState(false);
 
-  // Notification banners
+  // UPI QR Modal (Phase 10)
+  const [upiQrTarget, setUpiQrTarget] = useState(null);
+
   const [feedback, setFeedback] = useState(null);
 
   useEffect(() => {
@@ -88,13 +139,15 @@ export default function EventDetails() {
   const loadEventDetails = async () => {
     try {
       setLoading(true);
-      const [eventData, expensesData, usersData, balancesData, suggestedData, historyData] = await Promise.all([
+      const [eventData, expensesData, usersData, balancesData, suggestedData, historyData, budgetData, inviteData] = await Promise.all([
         eventService.getEventById(eventId),
         expenseService.getExpensesByEvent(eventId),
         userService.getAllUsers(),
         eventService.getEventBalances(eventId).catch(() => []),
         eventService.getSuggestedSettlements(eventId).catch(() => []),
         eventService.getEventSettlements(eventId).catch(() => []),
+        eventService.getBudgetSummary(eventId).catch(() => null),
+        eventService.getEventInvitations(eventId).catch(() => []),
       ]);
       setEvent(eventData);
       setExpenses(expensesData || []);
@@ -102,6 +155,8 @@ export default function EventDetails() {
       setBalances(balancesData || []);
       setSuggestedSettlements(suggestedData || []);
       setSettlementsHistory(historyData || []);
+      setBudgetSummary(budgetData);
+      setInvitations(inviteData || []);
     } catch (err) {
       setFeedback({ type: 'danger', message: err.message || 'Failed to fetch event details.' });
     } finally {
@@ -122,7 +177,6 @@ export default function EventDetails() {
     }).format(val || 0);
   };
 
-  // Available users to add as members
   const availableUsers = useMemo(() => {
     if (!event || !event.members) return allUsers;
     const memberIds = new Set(event.members.map((m) => m.id));
@@ -130,20 +184,74 @@ export default function EventDetails() {
   }, [allUsers, event]);
 
   const totalEventExpenses = useMemo(() => {
-    return expenses.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+    return expenses
+      .filter((item) => item.approvalStatus !== 'REJECTED')
+      .reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
   }, [expenses]);
 
   const memberCount = event?.members?.length || 0;
   const costPerMember = memberCount > 0 ? totalEventExpenses / memberCount : 0;
 
-  // Add member handler
+  // Edit Event Modal Handlers
+  const openEditEventModal = () => {
+    setEditEventForm({
+      eventName: event.eventName || '',
+      location: event.location || '',
+      description: event.description || '',
+      eventType: event.eventType || 'TEAM_PROJECT',
+      status: event.status || 'ACTIVE',
+      startDate: event.startDate || '',
+      endDate: event.endDate || '',
+      budget: event.budget != null ? String(event.budget) : '',
+    });
+    setIsEditEventOpen(true);
+  };
+
+  const handleSaveEvent = async (e) => {
+    e.preventDefault();
+    if (!editEventForm.eventName.trim() || !editEventForm.location.trim()) {
+      showFeedback('danger', 'Event name and location are required.');
+      return;
+    }
+    try {
+      setIsSavingEvent(true);
+      await eventService.updateEvent(eventId, {
+        eventName: editEventForm.eventName.trim(),
+        location: editEventForm.location.trim(),
+        description: editEventForm.description.trim() || null,
+        eventType: editEventForm.eventType,
+        status: editEventForm.status,
+        startDate: editEventForm.startDate || null,
+        endDate: editEventForm.endDate || null,
+        budget: editEventForm.budget ? Number(editEventForm.budget) : null,
+      });
+      showFeedback('success', 'Event settings and budget updated.');
+      setIsEditEventOpen(false);
+      await loadEventDetails();
+    } catch (err) {
+      showFeedback('danger', err.message || 'Failed to update event.');
+    } finally {
+      setIsSavingEvent(false);
+    }
+  };
+
+  const handleStatusChange = async (newStatus) => {
+    try {
+      await eventService.updateEventStatus(eventId, newStatus);
+      showFeedback('success', `Event status updated to ${newStatus}.`);
+      await loadEventDetails();
+    } catch (err) {
+      showFeedback('danger', err.message || 'Failed to update event status.');
+    }
+  };
+
+  // Add / Remove Member
   const handleAddMember = async (e) => {
     e.preventDefault();
     if (!selectedUserId) {
       showFeedback('danger', 'Please select a user to add.');
       return;
     }
-
     try {
       setIsAddingMember(true);
       await eventService.addMember(eventId, Number(selectedUserId));
@@ -158,7 +266,6 @@ export default function EventDetails() {
     }
   };
 
-  // Remove member handler
   const handleRemoveMember = async () => {
     if (!memberToRemove) return;
     try {
@@ -174,7 +281,31 @@ export default function EventDetails() {
     }
   };
 
-  // Add expense handler
+  // Invite Member (Phase 9)
+  const handleSendInvitation = async (e) => {
+    e.preventDefault();
+    if (!inviteForm.email.trim()) {
+      showFeedback('danger', 'Invitee email address is required.');
+      return;
+    }
+    try {
+      setIsSendingInvite(true);
+      await eventService.sendInvitation(eventId, {
+        email: inviteForm.email.trim(),
+        message: inviteForm.message.trim() || null,
+      });
+      showFeedback('success', `Invitation sent to ${inviteForm.email}.`);
+      setIsInviteModalOpen(false);
+      setInviteForm({ email: '', message: '' });
+      await loadEventDetails();
+    } catch (err) {
+      showFeedback('danger', err.message || 'Failed to send invitation.');
+    } finally {
+      setIsSendingInvite(false);
+    }
+  };
+
+  // Expense Creation
   const validateExpenseForm = () => {
     const errors = {};
     if (!newExpense.description.trim()) errors.description = 'Description is required';
@@ -193,7 +324,7 @@ export default function EventDetails() {
 
     try {
       setIsSubmittingExpense(true);
-      await expenseService.createExpense({
+      const created = await expenseService.createExpense({
         description: newExpense.description.trim(),
         amount: Number(newExpense.amount),
         category: newExpense.category,
@@ -202,16 +333,31 @@ export default function EventDetails() {
         userId: Number(newExpense.userId),
         splitType: splitData.splitType,
         splits: splitData.splits,
+        vendorName: newExpense.vendorName.trim() || null,
+        gstin: newExpense.gstin.trim() || null,
+        invoiceNumber: newExpense.invoiceNumber.trim() || null,
+        isReimbursable: newExpense.isReimbursable,
+        requireApproval: newExpense.requireApproval,
       });
+
+      if (receiptFile && created?.id) {
+        await expenseService.uploadAttachment(created.id, receiptFile);
+      }
 
       showFeedback('success', `Expense "${newExpense.description}" recorded with ${splitData.splitType} split.`);
       setIsAddExpenseModalOpen(false);
+      setReceiptFile(null);
       setNewExpense({
         description: '',
         amount: '',
         category: 'Food',
         expenseDate: new Date().toISOString().split('T')[0],
         userId: '',
+        vendorName: '',
+        gstin: '',
+        invoiceNumber: '',
+        isReimbursable: true,
+        requireApproval: false,
       });
       setExpenseFormErrors({});
       await loadEventDetails();
@@ -222,7 +368,44 @@ export default function EventDetails() {
     }
   };
 
-  // Open Settle modal pre-filled from suggestion
+  // Approval Handlers (Phase 9)
+  const handleApproveExpense = async (expId) => {
+    try {
+      setIsProcessingApproval(true);
+      await expenseService.updateApprovalStatus(expId, { status: 'APPROVED', rejectionReason: null });
+      showFeedback('success', `Expense #${expId} approved.`);
+      await loadEventDetails();
+    } catch (err) {
+      showFeedback('danger', err.message || 'Failed to approve expense.');
+    } finally {
+      setIsProcessingApproval(false);
+    }
+  };
+
+  const handleRejectExpense = async (e) => {
+    e.preventDefault();
+    if (!rejectTarget || !rejectionReason.trim()) {
+      showFeedback('danger', 'Please provide a rejection reason.');
+      return;
+    }
+    try {
+      setIsProcessingApproval(true);
+      await expenseService.updateApprovalStatus(rejectTarget.id, {
+        status: 'REJECTED',
+        rejectionReason: rejectionReason.trim(),
+      });
+      showFeedback('success', `Expense #${rejectTarget.id} rejected.`);
+      setRejectTarget(null);
+      setRejectionReason('');
+      await loadEventDetails();
+    } catch (err) {
+      showFeedback('danger', err.message || 'Failed to reject expense.');
+    } finally {
+      setIsProcessingApproval(false);
+    }
+  };
+
+  // Settlement Handlers
   const handleOpenSettleFromSuggestion = (suggestion) => {
     setSettleForm({
       payerId: String(suggestion.payerId),
@@ -235,14 +418,12 @@ export default function EventDetails() {
     setIsSettleModalOpen(true);
   };
 
-  // Record Settlement handler
   const handleRecordSettlement = async (e) => {
     e.preventDefault();
     if (!settleForm.payerId || !settleForm.payeeId || !settleForm.amount) {
       showFeedback('danger', 'Payer, payee, and settlement amount are required.');
       return;
     }
-
     try {
       setIsSubmittingSettle(true);
       await eventService.recordSettlement(eventId, {
@@ -254,7 +435,6 @@ export default function EventDetails() {
         transactionRef: settleForm.transactionRef,
         notes: settleForm.notes,
       });
-
       showFeedback('success', `Settlement of ${formatCurrency(settleForm.amount)} recorded successfully!`);
       setIsSettleModalOpen(false);
       await loadEventDetails();
@@ -284,28 +464,57 @@ export default function EventDetails() {
 
   return (
     <div>
-      {/* Navigation & Header */}
-      <div style={{ marginBottom: '20px' }}>
+      {/* Navigation */}
+      <div style={{ marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
         <Link to="/events" className="btn btn-secondary btn-sm" style={{ display: 'inline-flex', gap: '6px' }}>
           <ArrowLeft size={16} />
           <span>Back to All Events</span>
         </Link>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <span style={{ fontSize: '12px', color: 'var(--text-secondary)', fontWeight: 600 }}>Lifecycle Status:</span>
+          <select
+            className="form-control"
+            style={{ width: 'auto', padding: '5px 10px', fontSize: '12px', fontWeight: 700 }}
+            value={event.status || 'ACTIVE'}
+            onChange={(e) => handleStatusChange(e.target.value)}
+          >
+            {EVENT_STATUSES.map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+          <button className="btn btn-secondary btn-sm" onClick={openEditEventModal} style={{ gap: '5px' }}>
+            <Edit3 size={14} />
+            <span>Edit Event & Budget</span>
+          </button>
+        </div>
       </div>
 
+      {/* Header */}
       <div className="page-header">
         <div className="page-header-left">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
             <span className="badge badge-primary">Event #{event.id}</span>
+            <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '12px', backgroundColor: '#F3F4F6', color: '#374151' }}>
+              {event.eventType || 'TEAM_PROJECT'}
+            </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '13px', color: 'var(--text-secondary)' }}>
               <MapPin size={15} color="var(--primary)" />
               <span>{event.location}</span>
             </div>
+            {(event.startDate || event.endDate) && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '13px', color: 'var(--text-secondary)' }}>
+                <Calendar size={14} color="var(--primary)" />
+                <span>{event.startDate || 'TBD'} &rarr; {event.endDate || 'TBD'}</span>
+              </div>
+            )}
           </div>
           <h1 style={{ marginTop: '8px' }}>{event.eventName}</h1>
+          {event.description && <p>{event.description}</p>}
         </div>
 
         <div className="page-actions">
-          <button 
+          <button
             className="btn btn-secondary"
             onClick={() => {
               setSelectedUserId('');
@@ -316,7 +525,7 @@ export default function EventDetails() {
             <span>Add Member</span>
           </button>
 
-          <button 
+          <button
             className="btn btn-outline"
             onClick={() => {
               setSettleForm({
@@ -334,16 +543,22 @@ export default function EventDetails() {
             <span>Settle Up</span>
           </button>
 
-          <button 
+          <button
             className="btn btn-primary"
             onClick={() => {
               setExpenseFormErrors({});
+              setReceiptFile(null);
               setNewExpense({
                 description: '',
                 amount: '',
                 category: 'Food',
                 expenseDate: new Date().toISOString().split('T')[0],
                 userId: event.members?.[0]?.id || allUsers?.[0]?.id || '',
+                vendorName: '',
+                gstin: '',
+                invoiceNumber: '',
+                isReimbursable: true,
+                requireApproval: false,
               });
               setIsAddExpenseModalOpen(true);
             }}
@@ -365,6 +580,17 @@ export default function EventDetails() {
         </div>
       )}
 
+      {/* Phase 6: Budget Utilization Alert Banner */}
+      {budgetSummary && (budgetSummary.alertLevel === 'WARNING' || budgetSummary.alertLevel === 'EXCEEDED') && (
+        <div className={`alert ${budgetSummary.alertLevel === 'EXCEEDED' ? 'alert-danger' : 'alert-warning'}`}>
+          <AlertTriangle size={20} />
+          <div style={{ flex: 1 }}>
+            <strong>{budgetSummary.alertLevel === 'EXCEEDED' ? 'Budget Exceeded Alert:' : 'Budget Threshold Alert (80%+):'}</strong>{' '}
+            {budgetSummary.alertMessage} (Budget: {formatCurrency(budgetSummary.budget)} | Remaining: {formatCurrency(budgetSummary.remainingBudget)})
+          </div>
+        </div>
+      )}
+
       {/* Metrics Row */}
       <section className="stat-cards-grid" style={{ marginBottom: '24px' }}>
         <div className="stat-card">
@@ -376,7 +602,29 @@ export default function EventDetails() {
           </div>
           <div>
             <div className="stat-value">{formatCurrency(totalEventExpenses)}</div>
-            <div className="stat-footer">Across {expenses.length} expense items</div>
+            <div className="stat-footer">Across {expenses.filter((e) => e.approvalStatus !== 'REJECTED').length} active items</div>
+          </div>
+        </div>
+
+        <div className="stat-card">
+          <div className="stat-header">
+            <span className="stat-title">Budget Utilization</span>
+            <div className="stat-icon-wrapper" style={{
+              backgroundColor: budgetSummary?.alertLevel === 'EXCEEDED' ? '#FEE2E2' : budgetSummary?.alertLevel === 'WARNING' ? '#FEF3C7' : '#E0F2FE',
+              color: budgetSummary?.alertLevel === 'EXCEEDED' ? '#DC2626' : budgetSummary?.alertLevel === 'WARNING' ? '#D97706' : '#0284C7',
+            }}>
+              <DollarSign size={22} />
+            </div>
+          </div>
+          <div>
+            <div className="stat-value">
+              {budgetSummary?.budget ? `${Number(budgetSummary.utilizationPercentage).toFixed(1)}%` : 'No Cap'}
+            </div>
+            <div className="stat-footer">
+              {budgetSummary?.budget
+                ? `Budget: ${formatCurrency(budgetSummary.budget)} (Rem: ${formatCurrency(budgetSummary.remainingBudget)})`
+                : 'Click "Edit Event & Budget" to set cap'}
+            </div>
           </div>
         </div>
 
@@ -389,20 +637,7 @@ export default function EventDetails() {
           </div>
           <div>
             <div className="stat-value">{memberCount}</div>
-            <div className="stat-footer">Assigned members</div>
-          </div>
-        </div>
-
-        <div className="stat-card">
-          <div className="stat-header">
-            <span className="stat-title">Cost Per Member</span>
-            <div className="stat-icon-wrapper" style={{ backgroundColor: '#FEF3C7', color: '#D97706' }}>
-              <DollarSign size={22} />
-            </div>
-          </div>
-          <div>
-            <div className="stat-value">{formatCurrency(costPerMember)}</div>
-            <div className="stat-footer">Mean average share</div>
+            <div className="stat-footer">Mean share: {formatCurrency(costPerMember)}</div>
           </div>
         </div>
 
@@ -415,112 +650,46 @@ export default function EventDetails() {
           </div>
           <div>
             <div className="stat-value">{suggestedSettlements.length}</div>
-            <div className="stat-footer">{suggestedSettlements.length === 0 ? 'All settled up!' : 'Required settlements'}</div>
+            <div className="stat-footer">{suggestedSettlements.length === 0 ? 'All settled up!' : 'Pending transfers'}</div>
           </div>
         </div>
       </section>
 
       {/* Tab Navigation */}
-      <div style={{ display: 'flex', gap: '8px', borderBottom: '1px solid var(--border-color)', marginBottom: '20px' }}>
-        <button
-          onClick={() => setActiveTab('expenses')}
-          style={{
-            padding: '10px 18px',
-            fontSize: '14px',
-            fontWeight: 600,
-            border: 'none',
-            borderBottom: activeTab === 'expenses' ? '2px solid var(--primary)' : '2px solid transparent',
-            color: activeTab === 'expenses' ? 'var(--primary)' : 'var(--text-secondary)',
-            backgroundColor: 'transparent',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
-        >
-          <Receipt size={16} />
-          <span>Expenses ({expenses.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('balances')}
-          style={{
-            padding: '10px 18px',
-            fontSize: '14px',
-            fontWeight: 600,
-            border: 'none',
-            borderBottom: activeTab === 'balances' ? '2px solid var(--primary)' : '2px solid transparent',
-            color: activeTab === 'balances' ? 'var(--primary)' : 'var(--text-secondary)',
-            backgroundColor: 'transparent',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
-        >
-          <Scale size={16} />
-          <span>Net Balances ({balances.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('settle')}
-          style={{
-            padding: '10px 18px',
-            fontSize: '14px',
-            fontWeight: 600,
-            border: 'none',
-            borderBottom: activeTab === 'settle' ? '2px solid var(--primary)' : '2px solid transparent',
-            color: activeTab === 'settle' ? 'var(--primary)' : 'var(--text-secondary)',
-            backgroundColor: 'transparent',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
-        >
-          <ArrowRightLeft size={16} />
-          <span>Debt Simplification ({suggestedSettlements.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('settlements')}
-          style={{
-            padding: '10px 18px',
-            fontSize: '14px',
-            fontWeight: 600,
-            border: 'none',
-            borderBottom: activeTab === 'settlements' ? '2px solid var(--primary)' : '2px solid transparent',
-            color: activeTab === 'settlements' ? 'var(--primary)' : 'var(--text-secondary)',
-            backgroundColor: 'transparent',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
-        >
-          <History size={16} />
-          <span>Settlements History ({settlementsHistory.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('members')}
-          style={{
-            padding: '10px 18px',
-            fontSize: '14px',
-            fontWeight: 600,
-            border: 'none',
-            borderBottom: activeTab === 'members' ? '2px solid var(--primary)' : '2px solid transparent',
-            color: activeTab === 'members' ? 'var(--primary)' : 'var(--text-secondary)',
-            backgroundColor: 'transparent',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
-        >
-          <UsersIcon size={16} />
-          <span>Members ({memberCount})</span>
-        </button>
+      <div style={{ display: 'flex', gap: '8px', borderBottom: '1px solid var(--border-color)', marginBottom: '20px', overflowX: 'auto' }}>
+        {[
+          { key: 'expenses', icon: Receipt, label: `Expenses (${expenses.length})` },
+          { key: 'balances', icon: Scale, label: `Net Balances (${balances.length})` },
+          { key: 'settle', icon: ArrowRightLeft, label: `Debt Simplification (${suggestedSettlements.length})` },
+          { key: 'settlements', icon: History, label: `Settlements History (${settlementsHistory.length})` },
+          { key: 'members', icon: UsersIcon, label: `Members & Invites (${memberCount})` },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              onClick={() => setActiveTab(tab.key)}
+              style={{
+                padding: '10px 16px',
+                fontSize: '14px',
+                fontWeight: 600,
+                border: 'none',
+                borderBottom: active ? '2px solid var(--primary)' : '2px solid transparent',
+                color: active ? 'var(--primary)' : 'var(--text-secondary)',
+                backgroundColor: 'transparent',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <Icon size={16} />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {/* TAB 1: Expenses */}
@@ -528,10 +697,10 @@ export default function EventDetails() {
         <div className="card">
           <div className="card-header">
             <div>
-              <h3 className="card-title">Event Expenses & Splits</h3>
-              <p className="card-subtitle">All recorded spending and participant cost sharing</p>
+              <h3 className="card-title">Event Expenses, Receipts & Approvals</h3>
+              <p className="card-subtitle">Transactions, split shares, GST invoices, and manager approval states</p>
             </div>
-            <button 
+            <button
               className="btn btn-primary btn-sm"
               onClick={() => setIsAddExpenseModalOpen(true)}
               style={{ gap: '4px' }}
@@ -546,73 +715,129 @@ export default function EventDetails() {
                 <table className="custom-table">
                   <thead>
                     <tr>
-                      <th>Description</th>
+                      <th>Description & Tax</th>
                       <th>Category</th>
                       <th>Paid By</th>
-                      <th>Split Type</th>
-                      <th>Participant Breakdown</th>
-                      <th>Date</th>
-                      <th style={{ textAlign: 'right' }}>Total Amount</th>
+                      <th>Split Breakdown</th>
+                      <th>Approval</th>
+                      <th>Receipts</th>
+                      <th style={{ textAlign: 'right' }}>Amount</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {expenses.map((exp) => (
-                      <tr key={exp.id}>
-                        <td>
-                          <div style={{ fontWeight: 600 }}>{exp.description}</div>
-                          <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>ID #{exp.id}</div>
-                        </td>
-                        <td>
-                          <Badge category={exp.category} />
-                        </td>
-                        <td>
-                          <div style={{ fontSize: '13px', fontWeight: 600 }}>
-                            {exp.paidBy?.name || 'Unknown'}
-                          </div>
-                        </td>
-                        <td>
-                          <span style={{
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            padding: '2px 8px',
-                            borderRadius: '12px',
-                            backgroundColor: exp.splitType === 'PERCENTAGE' ? '#EDE9FE' : exp.splitType === 'EXACT' ? '#FEF3C7' : '#E0E7FF',
-                            color: exp.splitType === 'PERCENTAGE' ? '#6D28D9' : exp.splitType === 'EXACT' ? '#B45309' : '#3730A3',
-                          }}>
-                            {exp.splitType || 'EQUAL'}
-                          </span>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', maxWidth: '280px' }}>
-                            {exp.splits && exp.splits.length > 0 ? (
-                              exp.splits.map((s) => (
-                                <span
-                                  key={s.id}
-                                  style={{
-                                    fontSize: '11px',
-                                    padding: '2px 6px',
-                                    borderRadius: '4px',
-                                    backgroundColor: '#F1F5F9',
-                                    color: '#334155',
-                                  }}
-                                  title={`${s.user?.name}: ₹${s.allocatedAmount} (${s.percentage || ''}%)`}
-                                >
-                                  {s.user?.name?.split(' ')[0]}: <strong>₹{s.allocatedAmount}</strong>
-                                </span>
-                              ))
-                            ) : (
-                              <span style={{ fontSize: '11px', color: '#94A3B8' }}>All members</span>
+                    {expenses.map((exp) => {
+                      const status = exp.approvalStatus || 'APPROVED';
+                      return (
+                        <tr key={exp.id} style={{ opacity: status === 'REJECTED' ? 0.65 : 1 }}>
+                          <td>
+                            <div style={{ fontWeight: 600 }}>{exp.description}</div>
+                            <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
+                              {exp.expenseDate} &bull; #{exp.id}
+                              {exp.vendorName ? ` • ${exp.vendorName}` : ''}
+                            </div>
+                            {exp.gstin && (
+                              <div style={{ fontSize: '10px', color: '#4F46E5', fontWeight: 600, marginTop: '2px' }}>
+                                GSTIN: {exp.gstin} {exp.invoiceNumber ? `(${exp.invoiceNumber})` : ''}
+                              </div>
                             )}
-                          </div>
-                        </td>
-                        <td style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-                          {exp.expenseDate}
-                        </td>
-                        <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--text-primary)', fontSize: '14px' }}>
-                          {formatCurrency(exp.amount)}
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td>
+                            <Badge category={exp.category} />
+                          </td>
+                          <td>
+                            <div style={{ fontSize: '13px', fontWeight: 600 }}>
+                              {exp.paidBy?.name || 'Unknown'}
+                            </div>
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                              <span style={{
+                                fontSize: '10px',
+                                fontWeight: 700,
+                                padding: '1px 6px',
+                                borderRadius: '10px',
+                                width: 'fit-content',
+                                backgroundColor: exp.splitType === 'PERCENTAGE' ? '#EDE9FE' : exp.splitType === 'EXACT' ? '#FEF3C7' : '#E0E7FF',
+                                color: exp.splitType === 'PERCENTAGE' ? '#6D28D9' : exp.splitType === 'EXACT' ? '#B45309' : '#3730A3',
+                              }}>
+                                {exp.splitType || 'EQUAL'}
+                              </span>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', maxWidth: '240px' }}>
+                                {exp.splits && exp.splits.length > 0 ? (
+                                  exp.splits.map((s) => (
+                                    <span
+                                      key={s.id}
+                                      style={{ fontSize: '11px', padding: '1px 6px', borderRadius: '4px', backgroundColor: '#F1F5F9', color: '#334155' }}
+                                    >
+                                      {s.user?.name?.split(' ')[0]}: <strong>₹{s.allocatedAmount}</strong>
+                                    </span>
+                                  ))
+                                ) : (
+                                  <span style={{ fontSize: '11px', color: '#94A3B8' }}>All members</span>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                              <span style={{
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                padding: '2px 8px',
+                                borderRadius: '12px',
+                                width: 'fit-content',
+                                backgroundColor: status === 'APPROVED' ? '#DCFCE7' : status === 'REJECTED' ? '#FEE2E2' : '#FEF3C7',
+                                color: status === 'APPROVED' ? '#16A34A' : status === 'REJECTED' ? '#DC2626' : '#B45309',
+                              }}>
+                                {status}
+                              </span>
+                              {exp.rejectionReason && (
+                                <span style={{ fontSize: '10px', color: '#DC2626' }}>Reason: {exp.rejectionReason}</span>
+                              )}
+                              {canApprove && status === 'PENDING' && (
+                                <div style={{ display: 'flex', gap: '4px', marginTop: '2px' }}>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    disabled={isProcessingApproval}
+                                    onClick={() => handleApproveExpense(exp.id)}
+                                    style={{ padding: '2px 8px', fontSize: '11px', backgroundColor: '#16A34A', color: '#FFF', gap: '3px' }}
+                                  >
+                                    <ThumbsUp size={11} /> Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    disabled={isProcessingApproval}
+                                    onClick={() => {
+                                      setRejectTarget(exp);
+                                      setRejectionReason('');
+                                    }}
+                                    style={{ padding: '2px 8px', fontSize: '11px', backgroundColor: '#DC2626', color: '#FFF', gap: '3px' }}
+                                  >
+                                    <ThumbsDown size={11} /> Reject
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => setReceiptsExpense(exp)}
+                              style={{ gap: '4px', padding: '4px 10px', fontSize: '12px' }}
+                            >
+                              <Paperclip size={13} />
+                              <span>{exp.attachments?.length || 0}</span>
+                            </button>
+                          </td>
+                          <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--text-primary)', fontSize: '14px' }}>
+                            {formatCurrency(exp.amount)}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -621,10 +846,7 @@ export default function EventDetails() {
                 <Receipt size={32} color="var(--text-muted)" style={{ marginBottom: '8px' }} />
                 <h4 className="empty-title">No expenses recorded for this event</h4>
                 <p className="empty-desc">Record lunch bills, travel tickets, or hotel receipts.</p>
-                <button 
-                  className="btn btn-primary btn-sm"
-                  onClick={() => setIsAddExpenseModalOpen(true)}
-                >
+                <button className="btn btn-primary btn-sm" onClick={() => setIsAddExpenseModalOpen(true)}>
                   Add First Expense
                 </button>
               </div>
@@ -639,12 +861,9 @@ export default function EventDetails() {
           <div className="card-header">
             <div>
               <h3 className="card-title">Participant Net Balances</h3>
-              <p className="card-subtitle">Real-time breakdown of who paid, who owes, and net position</p>
+              <p className="card-subtitle">Real-time breakdown excluding rejected expenses</p>
             </div>
-            <button
-              className="btn btn-secondary btn-sm"
-              onClick={loadEventDetails}
-            >
+            <button className="btn btn-secondary btn-sm" onClick={loadEventDetails}>
               Recalculate
             </button>
           </div>
@@ -685,12 +904,8 @@ export default function EventDetails() {
                           </div>
                         </td>
                         <td style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{b.email}</td>
-                        <td style={{ textAlign: 'right', fontWeight: 600, color: '#16A34A' }}>
-                          {formatCurrency(b.totalPaid)}
-                        </td>
-                        <td style={{ textAlign: 'right', fontWeight: 600, color: '#DC2626' }}>
-                          {formatCurrency(b.totalOwed)}
-                        </td>
+                        <td style={{ textAlign: 'right', fontWeight: 600, color: '#16A34A' }}>{formatCurrency(b.totalPaid)}</td>
+                        <td style={{ textAlign: 'right', fontWeight: 600, color: '#DC2626' }}>{formatCurrency(b.totalOwed)}</td>
                         <td style={{ textAlign: 'right', fontWeight: 700, fontSize: '14px', color: b.netBalance > 0 ? '#16A34A' : b.netBalance < 0 ? '#DC2626' : 'var(--text-secondary)' }}>
                           {b.netBalance > 0 ? `+${formatCurrency(b.netBalance)}` : formatCurrency(b.netBalance)}
                         </td>
@@ -722,13 +937,13 @@ export default function EventDetails() {
         </div>
       )}
 
-      {/* TAB 3: Debt Simplification & Settle Up */}
+      {/* TAB 3: Debt Simplification & UPI Deep-Link QR */}
       {activeTab === 'settle' && (
         <div className="card">
           <div className="card-header">
             <div>
-              <h3 className="card-title">Smart Debt Simplification</h3>
-              <p className="card-subtitle">Greedy algorithm minimizing the number of transactions to resolve all debts</p>
+              <h3 className="card-title">Smart Debt Simplification & UPI Pay</h3>
+              <p className="card-subtitle">Minimized settlement transfers with instant UPI QR code generation</p>
             </div>
             <button
               className="btn btn-primary btn-sm"
@@ -752,7 +967,7 @@ export default function EventDetails() {
             {suggestedSettlements.length > 0 ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 <div style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '8px' }}>
-                  The following <strong>{suggestedSettlements.length} transaction(s)</strong> will settle all member debts across this event:
+                  The following <strong>{suggestedSettlements.length} transaction(s)</strong> will settle all member debts:
                 </div>
 
                 {suggestedSettlements.map((s, idx) => (
@@ -787,15 +1002,25 @@ export default function EventDetails() {
                           <strong>{s.payerName}</strong> pays <strong>{s.payeeName}</strong>
                         </div>
                         <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                          Direct payment via UPI, Cash, or Bank Transfer
+                          {s.payeeUpiId ? `Payee UPI ID: ${s.payeeUpiId}` : 'Payee has not set a UPI ID yet (configure in Settings)'}
                         </div>
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                      <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--primary)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                      <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--primary)', marginRight: '6px' }}>
                         {formatCurrency(s.amount)}
                       </div>
+                      {s.upiDeepLink && (
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setUpiQrTarget(s)}
+                          style={{ gap: '5px' }}
+                        >
+                          <QrCode size={14} />
+                          <span>UPI QR</span>
+                        </button>
+                      )}
                       <button
                         className="btn btn-primary btn-sm"
                         onClick={() => handleOpenSettleFromSuggestion(s)}
@@ -827,10 +1052,7 @@ export default function EventDetails() {
               <h3 className="card-title">Settlement History</h3>
               <p className="card-subtitle">Verified payments recorded between team members</p>
             </div>
-            <button
-              className="btn btn-secondary btn-sm"
-              onClick={loadEventDetails}
-            >
+            <button className="btn btn-secondary btn-sm" onClick={loadEventDetails}>
               Refresh
             </button>
           </div>
@@ -853,21 +1075,10 @@ export default function EventDetails() {
                     {settlementsHistory.map((sh) => (
                       <tr key={sh.id}>
                         <td style={{ fontWeight: 600 }}>#{sh.id}</td>
+                        <td><span style={{ fontWeight: 600 }}>{sh.payer?.name || 'Unknown'}</span></td>
+                        <td><span style={{ fontWeight: 600 }}>{sh.payee?.name || 'Unknown'}</span></td>
                         <td>
-                          <span style={{ fontWeight: 600 }}>{sh.payer?.name || 'Unknown'}</span>
-                        </td>
-                        <td>
-                          <span style={{ fontWeight: 600 }}>{sh.payee?.name || 'Unknown'}</span>
-                        </td>
-                        <td>
-                          <span style={{
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            padding: '2px 8px',
-                            borderRadius: '12px',
-                            backgroundColor: '#E0F2FE',
-                            color: '#0284C7',
-                          }}>
+                          <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '12px', backgroundColor: '#E0F2FE', color: '#0284C7' }}>
                             {sh.paymentMethod}
                           </span>
                         </td>
@@ -898,86 +1109,285 @@ export default function EventDetails() {
         </div>
       )}
 
-      {/* TAB 5: Members */}
+      {/* TAB 5: Members & Email Invitations */}
       {activeTab === 'members' && (
-        <div className="card">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">Event Members</h3>
-              <p className="card-subtitle">{memberCount} registered participants in this event</p>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '20px' }}>
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h3 className="card-title">Event Members</h3>
+                <p className="card-subtitle">{memberCount} registered participants</p>
+              </div>
+              <button className="btn btn-primary btn-sm" onClick={() => setIsAddMemberModalOpen(true)} style={{ gap: '4px' }}>
+                <UserPlus size={14} />
+                <span>Add Member</span>
+              </button>
             </div>
-            <button 
-              className="btn btn-primary btn-sm"
-              onClick={() => setIsAddMemberModalOpen(true)}
-              style={{ gap: '4px' }}
-            >
-              <UserPlus size={14} />
-              <span>Add Member</span>
-            </button>
-          </div>
-          <div className="card-body" style={{ padding: 0 }}>
-            {event.members && event.members.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column' }}>
-                {event.members.map((member) => (
-                  <div
-                    key={member.id}
-                    style={{
-                      padding: '14px 20px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      borderBottom: '1px solid var(--border-light)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <div style={{
-                        width: '32px',
-                        height: '32px',
-                        borderRadius: '50%',
-                        backgroundColor: 'var(--primary-light)',
-                        color: 'var(--primary)',
-                        fontWeight: 700,
-                        fontSize: '13px',
+            <div className="card-body" style={{ padding: 0 }}>
+              {event.members && event.members.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                  {event.members.map((member) => (
+                    <div
+                      key={member.id}
+                      style={{
+                        padding: '14px 20px',
                         display: 'flex',
                         alignItems: 'center',
-                        justifyContent: 'center',
-                      }}>
-                        {member.name ? member.name.charAt(0).toUpperCase() : 'U'}
-                      </div>
-                      <div>
-                        <div style={{ fontSize: '14px', fontWeight: 600 }}>{member.name}</div>
-                        <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{member.email}</div>
-                      </div>
-                    </div>
-
-                    <button
-                      className="btn-icon danger"
-                      title="Remove member from event"
-                      onClick={() => setMemberToRemove(member)}
+                        justifyContent: 'space-between',
+                        borderBottom: '1px solid var(--border-light)',
+                      }}
                     >
-                      <UserMinus size={15} />
-                    </button>
-                  </div>
-                ))}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <div style={{
+                          width: '32px',
+                          height: '32px',
+                          borderRadius: '50%',
+                          backgroundColor: 'var(--primary-light)',
+                          color: 'var(--primary)',
+                          fontWeight: 700,
+                          fontSize: '13px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}>
+                          {member.name ? member.name.charAt(0).toUpperCase() : 'U'}
+                        </div>
+                        <div>
+                          <div style={{ fontSize: '14px', fontWeight: 600 }}>{member.name}</div>
+                          <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
+                            {member.email} {member.upiId ? `• UPI: ${member.upiId}` : ''}
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        className="btn-icon danger"
+                        title="Remove member from event"
+                        onClick={() => setMemberToRemove(member)}
+                      >
+                        <UserMinus size={15} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="empty-state">
+                  <UsersIcon size={28} color="var(--text-muted)" style={{ marginBottom: '8px' }} />
+                  <h4 style={{ fontSize: '14px', fontWeight: 600 }}>No members added yet</h4>
+                  <p className="empty-desc" style={{ fontSize: '12px' }}>Assign team members or send email invitations.</p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Email Invitations Panel */}
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h3 className="card-title">Event Invitations</h3>
+                <p className="card-subtitle">Invite colleagues or friends via email</p>
               </div>
-            ) : (
-              <div className="empty-state">
-                <UsersIcon size={28} color="var(--text-muted)" style={{ marginBottom: '8px' }} />
-                <h4 style={{ fontSize: '14px', fontWeight: 600 }}>No members added yet</h4>
-                <p className="empty-desc" style={{ fontSize: '12px' }}>
-                  Assign team members to this event to track who attended.
-                </p>
-                <button 
-                  className="btn btn-primary btn-sm" 
-                  onClick={() => setIsAddMemberModalOpen(true)}
-                >
-                  Add First Member
-                </button>
-              </div>
-            )}
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setInviteForm({ email: '', message: '' });
+                  setIsInviteModalOpen(true);
+                }}
+                style={{ gap: '4px' }}
+              >
+                <Mail size={14} />
+                <span>Send Invite</span>
+              </button>
+            </div>
+            <div className="card-body" style={{ padding: 0 }}>
+              {invitations.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                  {invitations.map((inv) => (
+                    <div
+                      key={inv.id}
+                      style={{
+                        padding: '14px 20px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        borderBottom: '1px solid var(--border-light)',
+                        gap: '10px',
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: '14px', fontWeight: 600 }}>{inv.invitedEmail}</div>
+                        <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
+                          Sent {inv.createdAt ? new Date(inv.createdAt).toLocaleDateString() : ''}
+                          {inv.message ? ` • "${inv.message}"` : ''}
+                        </div>
+                      </div>
+                      <span style={{
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        padding: '2px 8px',
+                        borderRadius: '12px',
+                        backgroundColor: inv.status === 'ACCEPTED' ? '#DCFCE7' : inv.status === 'DECLINED' ? '#FEE2E2' : '#FEF3C7',
+                        color: inv.status === 'ACCEPTED' ? '#16A34A' : inv.status === 'DECLINED' ? '#DC2626' : '#B45309',
+                      }}>
+                        {inv.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="empty-state">
+                  <Mail size={28} color="var(--text-muted)" style={{ marginBottom: '8px' }} />
+                  <h4 style={{ fontSize: '14px', fontWeight: 600 }}>No invitations sent</h4>
+                  <p className="empty-desc" style={{ fontSize: '12px' }}>Invite team members so they can accept from their Events inbox.</p>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
+
+      {/* Edit Event & Budget Modal */}
+      <Modal
+        isOpen={isEditEventOpen}
+        onClose={() => !isSavingEvent && setIsEditEventOpen(false)}
+        title="Edit Event Details & Budget Cap"
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setIsEditEventOpen(false)} disabled={isSavingEvent}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" onClick={handleSaveEvent} disabled={isSavingEvent}>
+              {isSavingEvent ? 'Saving...' : 'Save Changes'}
+            </button>
+          </>
+        }
+      >
+        <form onSubmit={handleSaveEvent}>
+          <div className="form-group">
+            <label className="form-label">Event Name <span className="req">*</span></label>
+            <input
+              type="text"
+              className="form-control"
+              value={editEventForm.eventName}
+              onChange={(e) => setEditEventForm({ ...editEventForm, eventName: e.target.value })}
+            />
+          </div>
+          <div className="form-row">
+            <div className="form-group">
+              <label className="form-label">Location <span className="req">*</span></label>
+              <input
+                type="text"
+                className="form-control"
+                value={editEventForm.location}
+                onChange={(e) => setEditEventForm({ ...editEventForm, location: e.target.value })}
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Budget Cap (₹)</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                className="form-control"
+                value={editEventForm.budget}
+                onChange={(e) => setEditEventForm({ ...editEventForm, budget: e.target.value })}
+              />
+            </div>
+          </div>
+          <div className="form-row">
+            <div className="form-group">
+              <label className="form-label">Event Type</label>
+              <select
+                className="form-control"
+                value={editEventForm.eventType}
+                onChange={(e) => setEditEventForm({ ...editEventForm, eventType: e.target.value })}
+              >
+                {EVENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Lifecycle Status</label>
+              <select
+                className="form-control"
+                value={editEventForm.status}
+                onChange={(e) => setEditEventForm({ ...editEventForm, status: e.target.value })}
+              >
+                {EVENT_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+            </div>
+          </div>
+          <div className="form-row">
+            <div className="form-group">
+              <label className="form-label">Start Date</label>
+              <input
+                type="date"
+                className="form-control"
+                value={editEventForm.startDate}
+                onChange={(e) => setEditEventForm({ ...editEventForm, startDate: e.target.value })}
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label">End Date</label>
+              <input
+                type="date"
+                className="form-control"
+                value={editEventForm.endDate}
+                onChange={(e) => setEditEventForm({ ...editEventForm, endDate: e.target.value })}
+              />
+            </div>
+          </div>
+          <div className="form-group">
+            <label className="form-label">Description</label>
+            <textarea
+              rows={2}
+              className="form-control"
+              value={editEventForm.description}
+              onChange={(e) => setEditEventForm({ ...editEventForm, description: e.target.value })}
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Send Email Invitation Modal */}
+      <Modal
+        isOpen={isInviteModalOpen}
+        onClose={() => !isSendingInvite && setIsInviteModalOpen(false)}
+        title={`Invite Participant to ${event.eventName}`}
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setIsInviteModalOpen(false)} disabled={isSendingInvite}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" onClick={handleSendInvitation} disabled={isSendingInvite}>
+              {isSendingInvite ? 'Sending...' : 'Send Invitation'}
+            </button>
+          </>
+        }
+      >
+        <form onSubmit={handleSendInvitation}>
+          <div className="form-group">
+            <label className="form-label">Recipient Email <span className="req">*</span></label>
+            <input
+              type="email"
+              className="form-control"
+              placeholder="colleague@company.com"
+              value={inviteForm.email}
+              onChange={(e) => setInviteForm({ ...inviteForm, email: e.target.value })}
+              autoFocus
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Personal Note (Optional)</label>
+            <textarea
+              rows={2}
+              className="form-control"
+              placeholder="Join our shared expense workspace for this event..."
+              value={inviteForm.message}
+              onChange={(e) => setInviteForm({ ...inviteForm, message: e.target.value })}
+            />
+          </div>
+        </form>
+      </Modal>
 
       {/* Add Member Modal */}
       <Modal
@@ -986,20 +1396,10 @@ export default function EventDetails() {
         title="Add Member to Event"
         footer={
           <>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => setIsAddMemberModalOpen(false)}
-              disabled={isAddingMember}
-            >
+            <button type="button" className="btn btn-secondary" onClick={() => setIsAddMemberModalOpen(false)} disabled={isAddingMember}>
               Cancel
             </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={handleAddMember}
-              disabled={isAddingMember || availableUsers.length === 0}
-            >
+            <button type="button" className="btn btn-primary" onClick={handleAddMember} disabled={isAddingMember || availableUsers.length === 0}>
               {isAddingMember ? 'Adding...' : 'Add Member'}
             </button>
           </>
@@ -1007,16 +1407,9 @@ export default function EventDetails() {
       >
         <form onSubmit={handleAddMember}>
           <div className="form-group">
-            <label className="form-label">
-              Select Team Member <span className="req">*</span>
-            </label>
+            <label className="form-label">Select Team Member <span className="req">*</span></label>
             {availableUsers.length > 0 ? (
-              <select
-                className="form-control"
-                value={selectedUserId}
-                onChange={(e) => setSelectedUserId(e.target.value)}
-                autoFocus
-              >
+              <select className="form-control" value={selectedUserId} onChange={(e) => setSelectedUserId(e.target.value)} autoFocus>
                 <option value="">-- Choose a user --</option>
                 {availableUsers.map((u) => (
                   <option key={u.id} value={u.id}>
@@ -1045,27 +1438,17 @@ export default function EventDetails() {
         onCancel={() => !isRemovingMember && setMemberToRemove(null)}
       />
 
-      {/* Add Expense Modal with SplitCalculator */}
+      {/* Add Expense Modal with SplitCalculator + Business/Tax + Receipt Upload */}
       <Modal
         isOpen={isAddExpenseModalOpen}
         onClose={() => !isSubmittingExpense && setIsAddExpenseModalOpen(false)}
         title={`Record Expense for ${event.eventName}`}
         footer={
           <>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => setIsAddExpenseModalOpen(false)}
-              disabled={isSubmittingExpense}
-            >
+            <button type="button" className="btn btn-secondary" onClick={() => setIsAddExpenseModalOpen(false)} disabled={isSubmittingExpense}>
               Cancel
             </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={handleCreateExpense}
-              disabled={isSubmittingExpense || !splitData.isValid}
-            >
+            <button type="button" className="btn btn-primary" onClick={handleCreateExpense} disabled={isSubmittingExpense || !splitData.isValid}>
               {isSubmittingExpense ? 'Saving...' : 'Record Expense'}
             </button>
           </>
@@ -1073,9 +1456,7 @@ export default function EventDetails() {
       >
         <form onSubmit={handleCreateExpense}>
           <div className="form-group">
-            <label className="form-label">
-              Description <span className="req">*</span>
-            </label>
+            <label className="form-label">Description <span className="req">*</span></label>
             <input
               type="text"
               className={`form-control ${expenseFormErrors.description ? 'is-invalid' : ''}`}
@@ -1089,9 +1470,7 @@ export default function EventDetails() {
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
             <div className="form-group">
-              <label className="form-label">
-                Amount (₹) <span className="req">*</span>
-              </label>
+              <label className="form-label">Amount (₹) <span className="req">*</span></label>
               <input
                 type="number"
                 step="0.01"
@@ -1105,9 +1484,7 @@ export default function EventDetails() {
             </div>
 
             <div className="form-group">
-              <label className="form-label">
-                Category <span className="req">*</span>
-              </label>
+              <label className="form-label">Category <span className="req">*</span></label>
               <select
                 className="form-control"
                 value={newExpense.category}
@@ -1126,9 +1503,7 @@ export default function EventDetails() {
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
             <div className="form-group">
-              <label className="form-label">
-                Expense Date <span className="req">*</span>
-              </label>
+              <label className="form-label">Expense Date <span className="req">*</span></label>
               <input
                 type="date"
                 className="form-control"
@@ -1138,9 +1513,7 @@ export default function EventDetails() {
             </div>
 
             <div className="form-group">
-              <label className="form-label">
-                Paid By <span className="req">*</span>
-              </label>
+              <label className="form-label">Paid By <span className="req">*</span></label>
               <select
                 className={`form-control ${expenseFormErrors.userId ? 'is-invalid' : ''}`}
                 value={newExpense.userId}
@@ -1148,16 +1521,77 @@ export default function EventDetails() {
               >
                 <option value="">-- Who paid? --</option>
                 {(event.members && event.members.length > 0 ? event.members : allUsers).map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name}
-                  </option>
+                  <option key={u.id} value={u.id}>{u.name}</option>
                 ))}
               </select>
               {expenseFormErrors.userId && <div className="form-error">{expenseFormErrors.userId}</div>}
             </div>
           </div>
 
-          {/* Interactive Split Calculator */}
+          {/* Business / GST / Approval Metadata */}
+          <div style={{ padding: '12px', backgroundColor: '#F8FAFC', borderRadius: '8px', border: '1px solid var(--border-color)', marginBottom: '12px' }}>
+            <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '10px', textTransform: 'uppercase' }}>
+              Invoice, Tax (GSTIN) & Approval Options (Optional)
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px', marginBottom: '10px' }}>
+              <input
+                type="text"
+                className="form-control"
+                placeholder="Vendor Name"
+                value={newExpense.vendorName}
+                onChange={(e) => setNewExpense({ ...newExpense, vendorName: e.target.value })}
+                style={{ fontSize: '12px', padding: '7px 10px' }}
+              />
+              <input
+                type="text"
+                className="form-control"
+                placeholder="GSTIN (15-char)"
+                value={newExpense.gstin}
+                onChange={(e) => setNewExpense({ ...newExpense, gstin: e.target.value.toUpperCase() })}
+                style={{ fontSize: '12px', padding: '7px 10px' }}
+              />
+              <input
+                type="text"
+                className="form-control"
+                placeholder="Invoice #"
+                value={newExpense.invoiceNumber}
+                onChange={(e) => setNewExpense({ ...newExpense, invoiceNumber: e.target.value })}
+                style={{ fontSize: '12px', padding: '7px 10px' }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', alignItems: 'center', fontSize: '12px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={newExpense.isReimbursable}
+                  onChange={(e) => setNewExpense({ ...newExpense, isReimbursable: e.target.checked })}
+                />
+                <span>Reimbursable Claim</span>
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={newExpense.requireApproval}
+                  onChange={(e) => setNewExpense({ ...newExpense, requireApproval: e.target.checked })}
+                />
+                <span>Submit for Manager Approval</span>
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', color: 'var(--primary)', fontWeight: 600 }}>
+                <Paperclip size={13} />
+                <span>{receiptFile ? receiptFile.name : 'Attach Receipt (PNG/JPG/PDF)'}</span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+                  onChange={(e) => setReceiptFile(e.target.files?.[0] || null)}
+                  style={{ display: 'none' }}
+                />
+              </label>
+            </div>
+          </div>
+
           <SplitCalculator
             members={event.members && event.members.length > 0 ? event.members : allUsers}
             totalAmount={newExpense.amount}
@@ -1171,6 +1605,106 @@ export default function EventDetails() {
         </form>
       </Modal>
 
+      {/* Receipt Attachments Modal */}
+      <ReceiptAttachmentsModal
+        isOpen={!!receiptsExpense}
+        onClose={() => setReceiptsExpense(null)}
+        expense={receiptsExpense}
+        onUpdated={loadEventDetails}
+      />
+
+      {/* Reject Expense Reason Modal */}
+      <Modal
+        isOpen={!!rejectTarget}
+        onClose={() => !isProcessingApproval && setRejectTarget(null)}
+        title={`Reject Expense #${rejectTarget?.id}`}
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setRejectTarget(null)} disabled={isProcessingApproval}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-danger" onClick={handleRejectExpense} disabled={isProcessingApproval}>
+              {isProcessingApproval ? 'Rejecting...' : 'Confirm Rejection'}
+            </button>
+          </>
+        }
+      >
+        <form onSubmit={handleRejectExpense}>
+          <div className="form-group">
+            <label className="form-label">Rejection Reason <span className="req">*</span></label>
+            <textarea
+              rows={3}
+              className="form-control"
+              placeholder="Explain why this expense claim is being rejected (e.g. missing GST invoice or out-of-policy item)..."
+              value={rejectionReason}
+              onChange={(e) => setRejectionReason(e.target.value)}
+              autoFocus
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* UPI Deep-Link QR Payment Modal (Phase 10) */}
+      <Modal
+        isOpen={!!upiQrTarget}
+        onClose={() => setUpiQrTarget(null)}
+        title="Scan & Pay via UPI"
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setUpiQrTarget(null)}>
+              Close
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                const target = upiQrTarget;
+                setUpiQrTarget(null);
+                handleOpenSettleFromSuggestion(target);
+              }}
+            >
+              Mark as Paid / Record Settlement
+            </button>
+          </>
+        }
+      >
+        {upiQrTarget && (
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: '14px', padding: '10px 0' }}>
+            <div style={{ padding: '16px', backgroundColor: '#FFFFFF', border: '1px solid var(--border-color)', borderRadius: '12px', boxShadow: 'var(--shadow-sm)' }}>
+              <QRCodeSVG value={upiQrTarget.upiDeepLink} size={190} level="M" />
+            </div>
+            <div>
+              <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--primary)' }}>
+                {formatCurrency(upiQrTarget.amount)}
+              </div>
+              <div style={{ fontSize: '14px', fontWeight: 600, marginTop: '4px' }}>
+                {upiQrTarget.payerName} &rarr; {upiQrTarget.payeeName}
+              </div>
+              <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                UPI ID: <strong>{upiQrTarget.payeeUpiId}</strong>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+              <a href={upiQrTarget.upiDeepLink} className="btn btn-primary btn-sm" style={{ gap: '6px' }}>
+                <ShieldCheck size={14} /> Open in UPI App
+              </a>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  navigator.clipboard?.writeText(upiQrTarget.payeeUpiId);
+                  showFeedback('success', `Copied UPI ID: ${upiQrTarget.payeeUpiId}`);
+                }}
+                style={{ gap: '6px' }}
+              >
+                <Copy size={14} /> Copy UPI ID
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       {/* Settle Up Modal */}
       <Modal
         isOpen={isSettleModalOpen}
@@ -1178,20 +1712,10 @@ export default function EventDetails() {
         title="Record Debt Settlement"
         footer={
           <>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => setIsSettleModalOpen(false)}
-              disabled={isSubmittingSettle}
-            >
+            <button type="button" className="btn btn-secondary" onClick={() => setIsSettleModalOpen(false)} disabled={isSubmittingSettle}>
               Cancel
             </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={handleRecordSettlement}
-              disabled={isSubmittingSettle}
-            >
+            <button type="button" className="btn btn-primary" onClick={handleRecordSettlement} disabled={isSubmittingSettle}>
               {isSubmittingSettle ? 'Recording...' : 'Record Payment'}
             </button>
           </>
@@ -1200,37 +1724,21 @@ export default function EventDetails() {
         <form onSubmit={handleRecordSettlement}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
             <div className="form-group">
-              <label className="form-label">
-                Payer (Who Paid) <span className="req">*</span>
-              </label>
-              <select
-                className="form-control"
-                value={settleForm.payerId}
-                onChange={(e) => setSettleForm({ ...settleForm, payerId: e.target.value })}
-              >
+              <label className="form-label">Payer (Who Paid) <span className="req">*</span></label>
+              <select className="form-control" value={settleForm.payerId} onChange={(e) => setSettleForm({ ...settleForm, payerId: e.target.value })}>
                 <option value="">-- Select payer --</option>
                 {(event.members && event.members.length > 0 ? event.members : allUsers).map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name}
-                  </option>
+                  <option key={u.id} value={u.id}>{u.name}</option>
                 ))}
               </select>
             </div>
 
             <div className="form-group">
-              <label className="form-label">
-                Payee (Who Received) <span className="req">*</span>
-              </label>
-              <select
-                className="form-control"
-                value={settleForm.payeeId}
-                onChange={(e) => setSettleForm({ ...settleForm, payeeId: e.target.value })}
-              >
+              <label className="form-label">Payee (Who Received) <span className="req">*</span></label>
+              <select className="form-control" value={settleForm.payeeId} onChange={(e) => setSettleForm({ ...settleForm, payeeId: e.target.value })}>
                 <option value="">-- Select payee --</option>
                 {(event.members && event.members.length > 0 ? event.members : allUsers).map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name}
-                  </option>
+                  <option key={u.id} value={u.id}>{u.name}</option>
                 ))}
               </select>
             </div>
@@ -1238,9 +1746,7 @@ export default function EventDetails() {
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
             <div className="form-group">
-              <label className="form-label">
-                Settled Amount (₹) <span className="req">*</span>
-              </label>
+              <label className="form-label">Settled Amount (₹) <span className="req">*</span></label>
               <input
                 type="number"
                 step="0.01"
@@ -1253,14 +1759,8 @@ export default function EventDetails() {
             </div>
 
             <div className="form-group">
-              <label className="form-label">
-                Payment Method <span className="req">*</span>
-              </label>
-              <select
-                className="form-control"
-                value={settleForm.paymentMethod}
-                onChange={(e) => setSettleForm({ ...settleForm, paymentMethod: e.target.value })}
-              >
+              <label className="form-label">Payment Method <span className="req">*</span></label>
+              <select className="form-control" value={settleForm.paymentMethod} onChange={(e) => setSettleForm({ ...settleForm, paymentMethod: e.target.value })}>
                 <option value="UPI">UPI (Google Pay, PhonePe, Paytm)</option>
                 <option value="CASH">Cash in Hand</option>
                 <option value="BANK_TRANSFER">Bank IMPS / NEFT</option>

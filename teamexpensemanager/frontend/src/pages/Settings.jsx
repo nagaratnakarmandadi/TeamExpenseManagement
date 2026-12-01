@@ -1,23 +1,35 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Settings as SettingsIcon, 
-  Server, 
-  Database, 
-  ShieldCheck, 
-  CheckCircle2, 
+import {
+  CheckCircle2,
   AlertCircle,
   RefreshCw,
-  ExternalLink
+  ExternalLink,
+  QrCode,
+  Save,
+  User
 } from 'lucide-react';
 import api from '../services/api';
+import { userService } from '../services/userService';
 
 export default function Settings() {
-  const [backendStatus, setBackendStatus] = useState('checking'); // 'connected' | 'error' | 'checking'
+  const [backendStatus, setBackendStatus] = useState('checking');
   const [latency, setLatency] = useState(null);
   const [errorMessage, setErrorMessage] = useState(null);
 
+  // User Profile & UPI Form (Phase 10)
+  const [profile, setProfile] = useState({
+    name: '',
+    email: '',
+    upiId: '',
+    department: '',
+    phone: '',
+  });
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileFeedback, setProfileFeedback] = useState(null);
+
   useEffect(() => {
     checkConnection();
+    loadMyProfile();
   }, []);
 
   const checkConnection = async () => {
@@ -35,23 +47,160 @@ export default function Settings() {
     }
   };
 
+  const loadMyProfile = async () => {
+    try {
+      const me = await userService.getMyProfile();
+      setProfile({
+        name: me.name || '',
+        email: me.email || '',
+        upiId: me.upiId || '',
+        department: me.department || '',
+        phone: me.phone || '',
+      });
+    } catch {
+      // Ignore if unauthenticated or unavailable
+    }
+  };
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    if (!profile.name.trim()) {
+      setProfileFeedback({ type: 'danger', message: 'Full name is required.' });
+      return;
+    }
+
+    try {
+      setSavingProfile(true);
+      setProfileFeedback(null);
+      const updated = await userService.updateMyProfile({
+        name: profile.name.trim(),
+        upiId: profile.upiId.trim() || null,
+        department: profile.department.trim() || null,
+        phone: profile.phone.trim() || null,
+      });
+
+      const stored = localStorage.getItem('auth_user');
+      if (stored) {
+        try {
+          const parsed = JSON.parse(stored);
+          parsed.name = updated.name;
+          localStorage.setItem('auth_user', JSON.stringify(parsed));
+        } catch {
+          // ignore
+        }
+      }
+
+      setProfileFeedback({
+        type: 'success',
+        message: 'Profile & UPI payment handle saved! Others can now scan your UPI QR code when settling debts.',
+      });
+    } catch (err) {
+      setProfileFeedback({ type: 'danger', message: err.message || 'Failed to update profile.' });
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
   return (
     <div>
       <div className="page-header">
         <div className="page-header-left">
-          <h1>System Settings & Diagnostics</h1>
-          <p>Environment configuration, active integrations, and server status</p>
+          <h1>Settings, UPI Profile & Diagnostics</h1>
+          <p>Configure your UPI settlement handle, department metadata, and inspect system health</p>
         </div>
 
         <div className="page-actions">
-          <button 
-            className="btn btn-secondary btn-sm"
-            onClick={checkConnection}
-            style={{ gap: '6px' }}
-          >
+          <button className="btn btn-secondary btn-sm" onClick={checkConnection} style={{ gap: '6px' }}>
             <RefreshCw size={14} />
             <span>Retest Connection</span>
           </button>
+        </div>
+      </div>
+
+      {/* My Payment & UPI Profile Card */}
+      <div className="card" style={{ marginBottom: '24px' }}>
+        <div className="card-header">
+          <div>
+            <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <QrCode size={18} color="var(--primary)" />
+              <span>My Profile & UPI Receive Handle</span>
+            </h3>
+            <p className="card-subtitle">
+              Add your UPI ID so teammates get an instant scannable UPI QR code to settle debts with you
+            </p>
+          </div>
+          {profile.upiId && (
+            <span className="badge badge-success">
+              <CheckCircle2 size={12} /> UPI Ready
+            </span>
+          )}
+        </div>
+        <div className="card-body">
+          {profileFeedback && (
+            <div className={`alert alert-${profileFeedback.type}`} style={{ marginBottom: '16px' }}>
+              {profileFeedback.type === 'danger' ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}
+              <div>{profileFeedback.message}</div>
+            </div>
+          )}
+
+          <form onSubmit={handleSaveProfile}>
+            <div className="form-row">
+              <div className="form-group">
+                <label className="form-label">Full Name <span className="req">*</span></label>
+                <input
+                  type="text"
+                  className="form-control"
+                  value={profile.name}
+                  onChange={(e) => setProfile({ ...profile, name: e.target.value })}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">UPI ID (VPA)</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="e.g. yourname@okicici or 9876543210@ybl"
+                  value={profile.upiId}
+                  onChange={(e) => setProfile({ ...profile, upiId: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div className="form-row">
+              <div className="form-group">
+                <label className="form-label">Department / Group</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="e.g. Engineering / Product / Friends"
+                  value={profile.department}
+                  onChange={(e) => setProfile({ ...profile, department: e.target.value })}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Phone Number</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="e.g. +91 98765 43210"
+                  value={profile.phone}
+                  onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px' }}>
+              <span style={{ fontSize: '12px', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <User size={13} /> Account Email: <strong>{profile.email || '—'}</strong>
+              </span>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={savingProfile} style={{ gap: '6px' }}>
+                <Save size={14} />
+                <span>{savingProfile ? 'Saving...' : 'Save UPI & Profile'}</span>
+              </button>
+            </div>
+          </form>
         </div>
       </div>
 
@@ -64,17 +213,11 @@ export default function Settings() {
               <p className="card-subtitle">Active REST API endpoint check</p>
             </div>
             {backendStatus === 'connected' ? (
-              <span className="badge badge-success">
-                <CheckCircle2 size={12} /> Connected
-              </span>
+              <span className="badge badge-success"><CheckCircle2 size={12} /> Connected</span>
             ) : backendStatus === 'checking' ? (
-              <span className="badge badge-warning">
-                <RefreshCw size={12} /> Probing
-              </span>
+              <span className="badge badge-warning"><RefreshCw size={12} /> Probing</span>
             ) : (
-              <span className="badge badge-danger">
-                <AlertCircle size={12} /> Offline
-              </span>
+              <span className="badge badge-danger"><AlertCircle size={12} /> Offline</span>
             )}
           </div>
           <div className="card-body">
@@ -98,9 +241,9 @@ export default function Settings() {
 
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>Thymeleaf Login Shell:</span>
-                <a 
-                  href="http://localhost:9191/login" 
-                  target="_blank" 
+                <a
+                  href="http://localhost:9191/login"
+                  target="_blank"
                   rel="noreferrer"
                   style={{ fontSize: '14px', color: 'var(--primary)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}
                 >
@@ -122,37 +265,25 @@ export default function Settings() {
         <div className="card">
           <div className="card-header">
             <div>
-              <h3 className="card-title">Database & Architecture</h3>
-              <p className="card-subtitle">MySQL schema and persistence configuration</p>
+              <h3 className="card-title">Database & Schema</h3>
+              <p className="card-subtitle">MySQL schema tables in database "expenses"</p>
             </div>
             <span className="badge badge-primary">MySQL 8.0</span>
           </div>
           <div className="card-body">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-light)', paddingBottom: '12px' }}>
-                <span style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>Database Name:</span>
-                <strong style={{ fontSize: '14px' }}>expenses</strong>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-light)', paddingBottom: '12px' }}>
-                <span style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>Users Table:</span>
-                <code style={{ fontSize: '13px', backgroundColor: '#F1F5F9', padding: '2px 6px', borderRadius: '4px' }}>user71</code>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-light)', paddingBottom: '12px' }}>
-                <span style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>Events Table:</span>
-                <code style={{ fontSize: '13px', backgroundColor: '#F1F5F9', padding: '2px 6px', borderRadius: '4px' }}>event71</code>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-light)', paddingBottom: '12px' }}>
-                <span style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>Expenses Table:</span>
-                <code style={{ fontSize: '13px', backgroundColor: '#F1F5F9', padding: '2px 6px', borderRadius: '4px' }}>expenses71</code>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>Join Table:</span>
-                <code style={{ fontSize: '13px', backgroundColor: '#F1F5F9', padding: '2px 6px', borderRadius: '4px' }}>event_members</code>
-              </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {[
+                ['Core Entities', 'user71, event71, expenses71, event_members'],
+                ['Expense Splits', 'expense_splits71'],
+                ['Settlements Ledger', 'settlements71'],
+                ['Receipts Storage', 'expense_attachments71'],
+                ['Event Invitations', 'event_invitations71'],
+              ].map(([label, table]) => (
+                <div key={label} style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-light)', paddingBottom: '10px', gap: '8px' }}>
+                  <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{label}:</span>
+                  <code style={{ fontSize: '12px', backgroundColor: '#F1F5F9', padding: '2px 6px', borderRadius: '4px' }}>{table}</code>
+                </div>
+              ))}
             </div>
           </div>
         </div>

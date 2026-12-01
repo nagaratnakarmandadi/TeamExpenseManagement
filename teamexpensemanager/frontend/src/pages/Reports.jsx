@@ -1,36 +1,34 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  BarChart3, 
-  TrendingUp, 
-  Receipt, 
-  PieChart as PieIcon, 
-  Award, 
-  Calendar, 
+import {
+  TrendingUp,
+  Receipt,
+  Award,
+  Calendar,
   AlertCircle,
-  FileSpreadsheet,
-  Download
+  Download,
+  Printer,
+  ShieldCheck,
+  FileText
 } from 'lucide-react';
-import { 
-  ResponsiveContainer, 
-  AreaChart, 
-  Area, 
-  XAxis, 
-  YAxis, 
-  Tooltip, 
-  CartesianGrid, 
-  PieChart, 
-  Pie, 
-  Cell, 
-  BarChart, 
-  Bar, 
-  Legend 
+import {
+  ResponsiveContainer,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+  PieChart,
+  Pie,
+  Cell,
+  BarChart,
+  Bar,
+  Legend
 } from 'recharts';
 
 import { expenseService } from '../services/expenseService';
 import { eventService } from '../services/eventService';
 import { userService } from '../services/userService';
+import { reportService } from '../services/reportService';
 import Loading from '../components/Loading';
-import Badge from '../components/Badge';
 
 const COLORS = ['#5146D8', '#16A36A', '#F0A43A', '#DC4C4C', '#0EA5E9', '#8B5CF6', '#EC4899', '#64748B'];
 
@@ -38,10 +36,9 @@ export default function Reports() {
   const [expenses, setExpenses] = useState([]);
   const [events, setEvents] = useState([]);
   const [users, setUsers] = useState([]);
+  const [orgSummary, setOrgSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-
-  // Time Filter: 'all', 'last30', 'thisYear'
   const [timeFilter, setTimeFilter] = useState('all');
 
   useEffect(() => {
@@ -52,14 +49,16 @@ export default function Reports() {
     try {
       setLoading(true);
       setError(null);
-      const [expensesData, eventsData, usersData] = await Promise.all([
+      const [expensesData, eventsData, usersData, summaryData] = await Promise.all([
         expenseService.getAllExpenses(),
         eventService.getAllEvents(),
         userService.getAllUsers(),
+        reportService.getOrganizationSummary().catch(() => null),
       ]);
       setExpenses(expensesData || []);
       setEvents(eventsData || []);
       setUsers(usersData || []);
+      setOrgSummary(summaryData);
     } catch (err) {
       setError(err.message || 'Failed to load report data');
     } finally {
@@ -75,31 +74,29 @@ export default function Reports() {
     }).format(val || 0);
   };
 
-  // Filter expenses according to timeFilter
   const filteredExpenses = useMemo(() => {
-    if (timeFilter === 'all') return expenses;
+    const activeOnly = expenses.filter((e) => e.approvalStatus !== 'REJECTED');
+    if (timeFilter === 'all') return activeOnly;
     const now = new Date();
 
     if (timeFilter === 'last30') {
       const past30 = new Date();
       past30.setDate(now.getDate() - 30);
-      return expenses.filter((e) => e.expenseDate && new Date(e.expenseDate) >= past30);
+      return activeOnly.filter((e) => e.expenseDate && new Date(e.expenseDate) >= past30);
     }
 
     if (timeFilter === 'thisYear') {
       const startOfYear = new Date(now.getFullYear(), 0, 1);
-      return expenses.filter((e) => e.expenseDate && new Date(e.expenseDate) >= startOfYear);
+      return activeOnly.filter((e) => e.expenseDate && new Date(e.expenseDate) >= startOfYear);
     }
 
-    return expenses;
+    return activeOnly;
   }, [expenses, timeFilter]);
 
-  // Total Spending
   const totalSpend = useMemo(() => {
     return filteredExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
   }, [filteredExpenses]);
 
-  // Highest Single Expense
   const maxExpense = useMemo(() => {
     if (filteredExpenses.length === 0) return null;
     return filteredExpenses.reduce((prev, current) =>
@@ -107,72 +104,72 @@ export default function Reports() {
     );
   }, [filteredExpenses]);
 
-  // Event Spending Breakdown
   const eventBreakdown = useMemo(() => {
     const map = {};
     filteredExpenses.forEach((item) => {
       const name = item.event?.eventName || `Event #${item.event?.id || '?'}`;
       map[name] = (map[name] || 0) + Number(item.amount);
     });
-    return Object.keys(map).map((name) => ({
-      name,
-      amount: map[name],
-      percentage: totalSpend > 0 ? ((map[name] / totalSpend) * 100).toFixed(1) : 0,
-    })).sort((a, b) => b.amount - a.amount);
+    return Object.keys(map)
+      .map((name) => ({
+        name,
+        amount: map[name],
+        percentage: totalSpend > 0 ? ((map[name] / totalSpend) * 100).toFixed(1) : 0,
+      }))
+      .sort((a, b) => b.amount - a.amount);
   }, [filteredExpenses, totalSpend]);
 
-  // Top spending event
   const topEvent = eventBreakdown[0] || null;
 
-  // Member Contribution Breakdown (Who paid how much)
   const payerBreakdown = useMemo(() => {
     const map = {};
     filteredExpenses.forEach((item) => {
       const name = item.paidBy?.name || 'Unknown Member';
       map[name] = (map[name] || 0) + Number(item.amount);
     });
-    return Object.keys(map).map((name) => ({
-      name,
-      amount: map[name],
-      percentage: totalSpend > 0 ? ((map[name] / totalSpend) * 100).toFixed(1) : 0,
-    })).sort((a, b) => b.amount - a.amount);
+    return Object.keys(map)
+      .map((name) => ({
+        name,
+        amount: map[name],
+        percentage: totalSpend > 0 ? ((map[name] / totalSpend) * 100).toFixed(1) : 0,
+      }))
+      .sort((a, b) => b.amount - a.amount);
   }, [filteredExpenses, totalSpend]);
 
   const topPayer = payerBreakdown[0] || null;
 
-  // Category Breakdown
   const categoryBreakdown = useMemo(() => {
     const map = {};
     filteredExpenses.forEach((item) => {
       const cat = item.category || 'Other';
       map[cat] = (map[cat] || 0) + Number(item.amount);
     });
-    return Object.keys(map).map((name) => ({
-      name,
-      value: map[name],
-      percentage: totalSpend > 0 ? ((map[name] / totalSpend) * 100).toFixed(1) : 0,
-    })).sort((a, b) => b.value - a.value);
+    return Object.keys(map)
+      .map((name) => ({
+        name,
+        value: map[name],
+        percentage: totalSpend > 0 ? ((map[name] / totalSpend) * 100).toFixed(1) : 0,
+      }))
+      .sort((a, b) => b.value - a.value);
   }, [filteredExpenses, totalSpend]);
 
-  // Monthly Spending Trend
-  const monthlyTrend = useMemo(() => {
-    const map = {};
-    filteredExpenses.forEach((item) => {
-      if (!item.expenseDate) return;
-      const date = new Date(item.expenseDate);
-      const key = date.toLocaleString('default', { month: 'short', year: '2-digit' });
-      map[key] = (map[key] || 0) + Number(item.amount);
-    });
-    return Object.keys(map).map((month) => ({
-      month,
-      amount: map[month],
-    }));
-  }, [filteredExpenses]);
+  const budgetVsActualChart = useMemo(() => {
+    if (!orgSummary?.budgetSummaries) return [];
+    return orgSummary.budgetSummaries
+      .filter((b) => b.budget && Number(b.budget) > 0)
+      .map((b) => ({
+        name: b.eventName.length > 16 ? b.eventName.slice(0, 14) + '...' : b.eventName,
+        Budget: Number(b.budget),
+        Actual: Number(b.totalSpent),
+      }));
+  }, [orgSummary]);
 
-  // CSV Export utility
   const exportToCSV = () => {
     if (filteredExpenses.length === 0) return;
-    const headers = ['ID', 'Description', 'Amount', 'Category', 'Date', 'Event', 'Paid By'];
+    const headers = [
+      'ID', 'Description', 'Amount', 'Category', 'Date', 'Event', 'Paid By',
+      'Split Type', 'Approval Status', 'Vendor', 'GSTIN', 'Invoice No', 'Reimbursable'
+    ];
     const rows = filteredExpenses.map((e) => [
       e.id,
       `"${(e.description || '').replace(/"/g, '""')}"`,
@@ -181,6 +178,12 @@ export default function Reports() {
       e.expenseDate,
       `"${(e.event?.eventName || '').replace(/"/g, '""')}"`,
       `"${(e.paidBy?.name || '').replace(/"/g, '""')}"`,
+      e.splitType || 'EQUAL',
+      e.approvalStatus || 'APPROVED',
+      `"${(e.vendorName || '').replace(/"/g, '""')}"`,
+      e.gstin || '',
+      e.invoiceNumber || '',
+      e.isReimbursable !== false ? 'Yes' : 'No',
     ]);
 
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
@@ -202,12 +205,11 @@ export default function Reports() {
       {/* Header */}
       <div className="page-header">
         <div className="page-header-left">
-          <h1>Financial Reports & Analytics</h1>
-          <p>Auditable analytics, category breakdowns, and team expense reconciliations</p>
+          <h1>Financial Reports & Audit Analytics</h1>
+          <p>Auditable analytics, budget vs actual tracking, GST compliance, and PDF/CSV exports</p>
         </div>
 
         <div className="page-actions">
-          {/* Time Filter Buttons */}
           <div style={{ display: 'flex', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
             <button
               onClick={() => setTimeFilter('all')}
@@ -247,8 +249,17 @@ export default function Reports() {
             </button>
           </div>
 
-          <button 
+          <button
             className="btn btn-secondary"
+            onClick={() => window.print()}
+            style={{ gap: '6px' }}
+          >
+            <Printer size={16} />
+            <span>Export PDF</span>
+          </button>
+
+          <button
+            className="btn btn-primary"
             onClick={exportToCSV}
             disabled={filteredExpenses.length === 0}
             style={{ gap: '6px' }}
@@ -270,30 +281,41 @@ export default function Reports() {
       <section className="stat-cards-grid">
         <div className="stat-card">
           <div className="stat-header">
-            <span className="stat-title">Total Spending</span>
+            <span className="stat-title">Total Validated Spending</span>
             <div className="stat-icon-wrapper" style={{ backgroundColor: 'var(--primary-light)', color: 'var(--primary)' }}>
               <Receipt size={22} />
             </div>
           </div>
           <div>
             <div className="stat-value">{formatCurrency(totalSpend)}</div>
-            <div className="stat-footer">{filteredExpenses.length} transactions in period</div>
+            <div className="stat-footer">{filteredExpenses.length} non-rejected items</div>
           </div>
         </div>
 
         <div className="stat-card">
           <div className="stat-header">
-            <span className="stat-title">Top Spending Event</span>
-            <div className="stat-icon-wrapper" style={{ backgroundColor: '#E0F2FE', color: '#0284C7' }}>
-              <Calendar size={22} />
+            <span className="stat-title">Settled Transfers</span>
+            <div className="stat-icon-wrapper" style={{ backgroundColor: 'var(--success-bg)', color: 'var(--success)' }}>
+              <ShieldCheck size={22} />
             </div>
           </div>
           <div>
-            <div className="stat-value" style={{ fontSize: '20px' }}>
-              {topEvent ? topEvent.name : '—'}
+            <div className="stat-value">{formatCurrency(orgSummary?.totalSettledAmount || 0)}</div>
+            <div className="stat-footer">{orgSummary?.totalSettlementsCount || 0} completed settlements</div>
+          </div>
+        </div>
+
+        <div className="stat-card">
+          <div className="stat-header">
+            <span className="stat-title">GST / Reimbursable Audit</span>
+            <div className="stat-icon-wrapper" style={{ backgroundColor: '#E0F2FE', color: '#0284C7' }}>
+              <FileText size={22} />
             </div>
+          </div>
+          <div>
+            <div className="stat-value">{orgSummary?.gstInvoiceCount || 0} GST Bills</div>
             <div className="stat-footer">
-              {topEvent ? `${formatCurrency(topEvent.amount)} (${topEvent.percentage}%)` : 'No events'}
+              Reimbursable: {formatCurrency(orgSummary?.totalReimbursableSpend || totalSpend)}
             </div>
           </div>
         </div>
@@ -306,28 +328,9 @@ export default function Reports() {
             </div>
           </div>
           <div>
-            <div className="stat-value" style={{ fontSize: '20px' }}>
-              {topPayer ? topPayer.name : '—'}
-            </div>
+            <div className="stat-value" style={{ fontSize: '20px' }}>{topPayer ? topPayer.name : '—'}</div>
             <div className="stat-footer">
-              {topPayer ? `${formatCurrency(topPayer.amount)} covered` : 'No contributors'}
-            </div>
-          </div>
-        </div>
-
-        <div className="stat-card">
-          <div className="stat-header">
-            <span className="stat-title">Largest Single Expense</span>
-            <div className="stat-icon-wrapper" style={{ backgroundColor: 'var(--success-bg)', color: 'var(--success)' }}>
-              <TrendingUp size={22} />
-            </div>
-          </div>
-          <div>
-            <div className="stat-value" style={{ fontSize: '20px' }}>
-              {maxExpense ? formatCurrency(maxExpense.amount) : '—'}
-            </div>
-            <div className="stat-footer">
-              {maxExpense ? maxExpense.description : 'No records'}
+              {topPayer ? `${formatCurrency(topPayer.amount)} covered (${topPayer.percentage}%)` : 'No contributors'}
             </div>
           </div>
         </div>
@@ -335,7 +338,6 @@ export default function Reports() {
 
       {/* Charts Grid */}
       <div className="charts-grid-2">
-        {/* Spending by Category Pie */}
         <div className="card">
           <div className="card-header">
             <div>
@@ -372,16 +374,29 @@ export default function Reports() {
           </div>
         </div>
 
-        {/* Event Cost Comparison Bar Chart */}
         <div className="card">
           <div className="card-header">
             <div>
-              <h3 className="card-title">Event Cost Comparison</h3>
-              <p className="card-subtitle">Expenditure per event</p>
+              <h3 className="card-title">{budgetVsActualChart.length > 0 ? 'Budget vs Actual Spend' : 'Event Cost Comparison'}</h3>
+              <p className="card-subtitle">
+                {budgetVsActualChart.length > 0 ? 'Configured event caps against real expenditure' : 'Expenditure per event'}
+              </p>
             </div>
           </div>
           <div className="card-body" style={{ height: '320px' }}>
-            {eventBreakdown.length > 0 ? (
+            {budgetVsActualChart.length > 0 ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={budgetVsActualChart} margin={{ top: 10, right: 20, left: 10, bottom: 20 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
+                  <XAxis dataKey="name" stroke="#94A3B8" fontSize={12} />
+                  <YAxis stroke="#94A3B8" fontSize={12} tickLine={false} tickFormatter={(v) => `₹${v}`} />
+                  <Tooltip formatter={(val) => formatCurrency(val)} />
+                  <Legend />
+                  <Bar dataKey="Budget" fill="#CBD5E1" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="Actual" fill="var(--primary)" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            ) : eventBreakdown.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={eventBreakdown} margin={{ top: 10, right: 20, left: 10, bottom: 20 }}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
@@ -400,12 +415,12 @@ export default function Reports() {
         </div>
       </div>
 
-      {/* Member Reimbursement & Payment Table */}
+      {/* Member Payment Breakdown Table */}
       <div className="card">
         <div className="card-header">
           <div>
-            <h3 className="card-title">Member Payment Breakdown</h3>
-            <p className="card-subtitle">Summary of who settled expenses on behalf of the team</p>
+            <h3 className="card-title">Member Outlay Breakdown</h3>
+            <p className="card-subtitle">Summary of expenses paid by each team member ({topEvent ? `Top Event: ${topEvent.name}` : 'All Events'})</p>
           </div>
         </div>
         <div className="card-body" style={{ padding: 0 }}>
@@ -416,7 +431,7 @@ export default function Reports() {
                   <tr>
                     <th>Member Name</th>
                     <th>Total Outlay</th>
-                    <th>Share of Total Budget</th>
+                    <th>Share of Total Spend</th>
                     <th>Status</th>
                   </tr>
                 </thead>
@@ -445,33 +460,18 @@ export default function Reports() {
                           </div>
                         </div>
                       </td>
-                      <td style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
-                        {formatCurrency(item.amount)}
-                      </td>
+                      <td style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{formatCurrency(item.amount)}</td>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: '160px' }}>
-                          <div style={{
-                            flex: 1,
-                            height: '8px',
-                            borderRadius: '4px',
-                            backgroundColor: '#E2E8F0',
-                            overflow: 'hidden'
-                          }}>
-                            <div style={{
-                              width: `${item.percentage}%`,
-                              height: '100%',
-                              backgroundColor: 'var(--primary)',
-                              borderRadius: '4px',
-                            }} />
+                          <div style={{ flex: 1, height: '8px', borderRadius: '4px', backgroundColor: '#E2E8F0', overflow: 'hidden' }}>
+                            <div style={{ width: `${item.percentage}%`, height: '100%', backgroundColor: 'var(--primary)', borderRadius: '4px' }} />
                           </div>
                           <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', width: '42px' }}>
                             {item.percentage}%
                           </span>
                         </div>
                       </td>
-                      <td>
-                        <span className="badge badge-success">Reconciled</span>
-                      </td>
+                      <td><span className="badge badge-success">Audited</span></td>
                     </tr>
                   ))}
                 </tbody>

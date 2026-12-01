@@ -32,6 +32,16 @@ public record ExpenseRequest(
 
         SplitType splitType,
 
-        List<ExpenseSplitRequest> splits
+        List<ExpenseSplitRequest> splits,
+
+        String vendorName,
+
+        String gstin,
+
+        String invoiceNumber,
+
+        Boolean isReimbursable,
+
+        Boolean requireApproval
 ) {
 }

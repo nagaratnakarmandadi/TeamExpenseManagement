@@ -34,11 +34,12 @@ public class ExpenseSplit {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "expense_id", nullable = false)
-    @JsonBackReference
+    @JsonBackReference("expense-splits")
     private Expense expense;
 
     @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "user_id", nullable = false)
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties({ "events", "password" })
     private User user;
 
     @Column(nullable = false, precision = 10, scale = 2)

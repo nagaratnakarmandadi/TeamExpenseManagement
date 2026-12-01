@@ -1,11 +1,14 @@
 package com.vcube.teamexpensemanager.serviceImpl;
 
 import java.util.List;
+import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import com.vcube.teamexpensemanager.dto.UserProfileRequest;
 import com.vcube.teamexpensemanager.dto.UserRequest;
 import com.vcube.teamexpensemanager.entity.Role;
 import com.vcube.teamexpensemanager.entity.User;
@@ -15,7 +18,10 @@ import com.vcube.teamexpensemanager.repository.UserRepository;
 import com.vcube.teamexpensemanager.service.UserService;
 
 @Service
+@Transactional
 public class UserServiceImpl implements UserService {
+
+	private static final Pattern UPI_PATTERN = Pattern.compile("^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$");
 
 	@Autowired
 	private UserRepository userRepository;
@@ -39,14 +45,37 @@ public class UserServiceImpl implements UserService {
 	}
 
 	@Override
+	@Transactional(readOnly = true)
 	public List<User> getAllUsers() {
 		return userRepository.findAll();
 	}
 
 	@Override
+	@Transactional(readOnly = true)
 	public User getUserById(Long id) {
 		return userRepository.findById(id)
 				.orElseThrow(() -> new ResourceNotFoundException("user with ID : " + id + "Not found"));
+	}
+
+	@Override
+	public User updateProfile(Long id, UserProfileRequest request) {
+		User user = getUserById(id);
+		user.setName(request.name().trim());
+
+		if (request.upiId() != null && !request.upiId().isBlank()) {
+			String normalizedUpi = request.upiId().trim();
+			if (!UPI_PATTERN.matcher(normalizedUpi).matches()) {
+				throw new BadRequestException("Invalid UPI ID format (expected e.g. name@okaxis)");
+			}
+			user.setUpiId(normalizedUpi);
+		} else {
+			user.setUpiId(null);
+		}
+
+		user.setDepartment(request.department() != null && !request.department().isBlank() ? request.department().trim() : null);
+		user.setPhone(request.phone() != null && !request.phone().isBlank() ? request.phone().trim() : null);
+
+		return userRepository.save(user);
 	}
 
 	@Override

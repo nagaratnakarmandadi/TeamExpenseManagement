@@ -3,6 +3,7 @@ package com.vcube.teamexpensemanager.entity;
 import java.util.HashSet;
 import java.util.Set;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import jakarta.persistence.Column;
@@ -47,8 +48,18 @@ public class User {
 	@Column(name = "role")
 	private Role role = Role.MEMBER;
 
+	@Column(name = "upi_id", length = 120)
+	private String upiId;
+
+	@Column(name = "department", length = 100)
+	private String department;
+
+	@Column(name = "phone", length = 30)
+	private String phone;
+
 	@ManyToMany
 	@JoinTable(name = "event_members", joinColumns = @JoinColumn(name = "user_id"), inverseJoinColumns = @JoinColumn(name = "event_id"))
+	@JsonIgnoreProperties("members")
 	private Set<Event> events = new HashSet<>();
 
 }

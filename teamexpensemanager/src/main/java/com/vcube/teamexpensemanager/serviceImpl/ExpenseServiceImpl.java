@@ -2,16 +2,22 @@ package com.vcube.teamexpensemanager.serviceImpl;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.vcube.teamexpensemanager.dto.ExpenseApprovalRequest;
 import com.vcube.teamexpensemanager.dto.ExpenseRequest;
 import com.vcube.teamexpensemanager.dto.ExpenseSplitRequest;
+import com.vcube.teamexpensemanager.entity.ApprovalStatus;
 import com.vcube.teamexpensemanager.entity.Event;
 import com.vcube.teamexpensemanager.entity.Expense;
 import com.vcube.teamexpensemanager.entity.ExpenseSplit;
@@ -27,6 +33,8 @@ import com.vcube.teamexpensemanager.service.ExpenseService;
 @Service
 @Transactional
 public class ExpenseServiceImpl implements ExpenseService {
+
+	private static final Pattern GSTIN_PATTERN = Pattern.compile("^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$");
 
 	@Autowired
 	private ExpenseRepository expenseRepository;
@@ -46,12 +54,15 @@ public class ExpenseServiceImpl implements ExpenseService {
 				.orElseThrow(() -> new ResourceNotFoundException("User with ID " + request.userId() + " not found"));
 
 		Expense expense = new Expense();
-		expense.setDescription(request.description());
-		expense.setAmount(request.amount().setScale(2, RoundingMode.HALF_UP));
-		expense.setCategory(request.category());
-		expense.setExpenseDate(request.expenseDate());
-		expense.setEvent(event);
-		expense.setPaidBy(paidByUser);
+		applyExpenseMetadata(expense, request, event, paidByUser);
+
+		if (Boolean.TRUE.equals(request.requireApproval())) {
+			expense.setApprovalStatus(ApprovalStatus.PENDING);
+			expense.setApprovedBy(null);
+			expense.setApprovedAt(null);
+		} else {
+			expense.setApprovalStatus(ApprovalStatus.APPROVED);
+		}
 
 		SplitType splitType = request.splitType() != null ? request.splitType() : SplitType.EQUAL;
 		expense.setSplitType(splitType);
@@ -93,12 +104,7 @@ public class ExpenseServiceImpl implements ExpenseService {
 		User paidByUser = userRepository.findById(request.userId())
 				.orElseThrow(() -> new ResourceNotFoundException("User with ID " + request.userId() + " not found"));
 
-		expense.setDescription(request.description());
-		expense.setAmount(request.amount().setScale(2, RoundingMode.HALF_UP));
-		expense.setCategory(request.category());
-		expense.setExpenseDate(request.expenseDate());
-		expense.setEvent(event);
-		expense.setPaidBy(paidByUser);
+		applyExpenseMetadata(expense, request, event, paidByUser);
 
 		SplitType splitType = request.splitType() != null ? request.splitType() : SplitType.EQUAL;
 		expense.setSplitType(splitType);
@@ -111,16 +117,62 @@ public class ExpenseServiceImpl implements ExpenseService {
 	}
 
 	@Override
+	public Expense updateApprovalStatus(Long id, ExpenseApprovalRequest request) {
+		Expense expense = getExpenseById(id);
+		if (request.status() == ApprovalStatus.REJECTED
+				&& (request.rejectionReason() == null || request.rejectionReason().isBlank())) {
+			throw new BadRequestException("A rejection reason is required when rejecting an expense");
+		}
+
+		expense.setApprovalStatus(request.status());
+		expense.setRejectionReason(request.status() == ApprovalStatus.REJECTED ? request.rejectionReason().trim() : null);
+
+		if (request.status() == ApprovalStatus.APPROVED || request.status() == ApprovalStatus.REJECTED) {
+			Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+			if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())) {
+				userRepository.findByEmail(auth.getName()).ifPresent(expense::setApprovedBy);
+			}
+			expense.setApprovedAt(LocalDateTime.now());
+		} else {
+			expense.setApprovedBy(null);
+			expense.setApprovedAt(null);
+		}
+
+		return expenseRepository.save(expense);
+	}
+
+	@Override
 	public void deleteExpense(Long id) {
 		Expense expense = getExpenseById(id);
 		expenseRepository.delete(expense);
+	}
+
+	private void applyExpenseMetadata(Expense expense, ExpenseRequest request, Event event, User paidByUser) {
+		expense.setDescription(request.description().trim());
+		expense.setAmount(request.amount().setScale(2, RoundingMode.HALF_UP));
+		expense.setCategory(request.category().trim());
+		expense.setExpenseDate(request.expenseDate());
+		expense.setEvent(event);
+		expense.setPaidBy(paidByUser);
+		expense.setVendorName(request.vendorName() != null && !request.vendorName().isBlank() ? request.vendorName().trim() : null);
+		expense.setInvoiceNumber(request.invoiceNumber() != null && !request.invoiceNumber().isBlank() ? request.invoiceNumber().trim() : null);
+		expense.setIsReimbursable(request.isReimbursable() != null ? request.isReimbursable() : Boolean.TRUE);
+
+		if (request.gstin() != null && !request.gstin().isBlank()) {
+			String normalizedGstin = request.gstin().trim().toUpperCase();
+			if (!GSTIN_PATTERN.matcher(normalizedGstin).matches()) {
+				throw new BadRequestException("Invalid GSTIN format. Expected 15-character format like 29ABCDE1234F1Z5");
+			}
+			expense.setGstin(normalizedGstin);
+		} else {
+			expense.setGstin(null);
+		}
 	}
 
 	private void applySplits(Expense expense, Event event, User paidByUser, SplitType splitType, List<ExpenseSplitRequest> splitRequests) {
 		BigDecimal totalAmount = expense.getAmount();
 
 		if (splitRequests == null || splitRequests.isEmpty()) {
-			// Default equal split among all event members
 			Set<User> members = event.getMembers();
 			List<User> targetUsers = new ArrayList<>();
 			if (members != null && !members.isEmpty()) {
@@ -148,7 +200,6 @@ public class ExpenseServiceImpl implements ExpenseService {
 			return;
 		}
 
-		// Custom splits specified
 		if (splitType == SplitType.EQUAL) {
 			int count = splitRequests.size();
 			if (count == 0) {
@@ -213,7 +264,6 @@ public class ExpenseServiceImpl implements ExpenseService {
 				sumPct = sumPct.add(sr.percentage());
 			}
 
-			// Validate percentage sum is 100%
 			if (sumPct.setScale(1, RoundingMode.HALF_UP).compareTo(new BigDecimal("100.0")) != 0) {
 				throw new BadRequestException("Sum of split percentages (" + sumPct + "%) must equal 100%");
 			}
@@ -236,7 +286,6 @@ public class ExpenseServiceImpl implements ExpenseService {
 				createdSplits.add(split);
 			}
 
-			// Adjust penny difference on first split
 			BigDecimal diff = totalAmount.subtract(sumCalculated);
 			if (diff.compareTo(BigDecimal.ZERO) != 0 && !createdSplits.isEmpty()) {
 				ExpenseSplit first = createdSplits.get(0);

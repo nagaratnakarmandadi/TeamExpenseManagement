@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.vcube.teamexpensemanager.dto.MemberBalanceDTO;
+import com.vcube.teamexpensemanager.entity.ApprovalStatus;
 import com.vcube.teamexpensemanager.entity.Event;
 import com.vcube.teamexpensemanager.entity.Expense;
 import com.vcube.teamexpensemanager.entity.ExpenseSplit;
@@ -52,9 +53,12 @@ public class BalanceServiceImpl implements BalanceService {
         Map<Long, BigDecimal> paidMap = new HashMap<>();
         Map<Long, BigDecimal> owedMap = new HashMap<>();
 
-        // Process all expenses for this event
+        // Process all non-rejected expenses for this event
         List<Expense> expenses = expenseRepository.findByEventId(eventId);
         for (Expense exp : expenses) {
+            if (exp.getApprovalStatus() == ApprovalStatus.REJECTED) {
+                continue;
+            }
             User payer = exp.getPaidBy();
             if (payer != null) {
                 userMap.putIfAbsent(payer.getId(), payer);

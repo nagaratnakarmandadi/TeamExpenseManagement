@@ -7,20 +7,28 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.vcube.teamexpensemanager.dto.BudgetSummaryDTO;
 import com.vcube.teamexpensemanager.dto.EventRequest;
+import com.vcube.teamexpensemanager.dto.InvitationRequest;
 import com.vcube.teamexpensemanager.dto.MemberBalanceDTO;
 import com.vcube.teamexpensemanager.dto.SettlementRequest;
 import com.vcube.teamexpensemanager.dto.SuggestedSettlementDTO;
 import com.vcube.teamexpensemanager.entity.Event;
+import com.vcube.teamexpensemanager.entity.EventInvitation;
+import com.vcube.teamexpensemanager.entity.EventStatus;
 import com.vcube.teamexpensemanager.entity.Settlement;
 import com.vcube.teamexpensemanager.service.BalanceService;
 import com.vcube.teamexpensemanager.service.EventService;
+import com.vcube.teamexpensemanager.service.InvitationService;
 import com.vcube.teamexpensemanager.service.SettlementService;
 
 import jakarta.validation.Valid;
@@ -38,6 +46,9 @@ public class EventController {
 	@Autowired
 	private SettlementService settlementService;
 
+	@Autowired
+	private InvitationService invitationService;
+
 	@PostMapping
 	public ResponseEntity<Event> createEvent(@Valid @RequestBody EventRequest eventReq) {
 		return ResponseEntity.status(HttpStatus.CREATED).body(eventService.createEvent(eventReq));
@@ -51,6 +62,21 @@ public class EventController {
 	@GetMapping("/{id}")
 	public ResponseEntity<Event> getEvent(@PathVariable Long id) {
 		return ResponseEntity.ok(eventService.getEventById(id));
+	}
+
+	@PutMapping("/{id}")
+	public ResponseEntity<Event> updateEvent(@PathVariable Long id, @Valid @RequestBody EventRequest eventReq) {
+		return ResponseEntity.ok(eventService.updateEvent(id, eventReq));
+	}
+
+	@PatchMapping("/{id}/status")
+	public ResponseEntity<Event> updateEventStatus(@PathVariable Long id, @RequestParam EventStatus status) {
+		return ResponseEntity.ok(eventService.updateEventStatus(id, status));
+	}
+
+	@GetMapping("/{id}/budget-summary")
+	public ResponseEntity<BudgetSummaryDTO> getBudgetSummary(@PathVariable Long id) {
+		return ResponseEntity.ok(eventService.getEventBudgetSummary(id));
 	}
 
 	@PostMapping("/{eventId}/members/{userId}")
@@ -93,5 +119,17 @@ public class EventController {
 	@GetMapping("/{eventId}/suggested-settlements")
 	public ResponseEntity<List<SuggestedSettlementDTO>> getSuggestedSettlements(@PathVariable Long eventId) {
 		return ResponseEntity.ok(settlementService.getSuggestedSettlements(eventId));
+	}
+
+	@PostMapping("/{eventId}/invitations")
+	public ResponseEntity<EventInvitation> sendInvitation(
+			@PathVariable Long eventId,
+			@Valid @RequestBody InvitationRequest request) {
+		return ResponseEntity.status(HttpStatus.CREATED).body(invitationService.sendInvitation(eventId, request));
+	}
+
+	@GetMapping("/{eventId}/invitations")
+	public ResponseEntity<List<EventInvitation>> getEventInvitations(@PathVariable Long eventId) {
+		return ResponseEntity.ok(invitationService.getInvitationsForEvent(eventId));
 	}
 }

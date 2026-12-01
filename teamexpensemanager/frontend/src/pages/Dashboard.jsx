@@ -67,17 +67,21 @@ export default function Dashboard() {
     }
   };
 
-  // Calculations derived directly from real backend data
+  // Calculations derived directly from real backend data (exclude REJECTED expenses)
+  const activeExpenses = useMemo(() => {
+    return expenses.filter((item) => item.approvalStatus !== 'REJECTED');
+  }, [expenses]);
+
   const totalUsers = users.length;
   const totalEvents = events.length;
   const totalExpensesAmount = useMemo(() => {
-    return expenses.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
-  }, [expenses]);
+    return activeExpenses.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+  }, [activeExpenses]);
 
   const averageExpense = useMemo(() => {
-    if (expenses.length === 0) return 0;
-    return totalExpensesAmount / expenses.length;
-  }, [expenses, totalExpensesAmount]);
+    if (activeExpenses.length === 0) return 0;
+    return totalExpensesAmount / activeExpenses.length;
+  }, [activeExpenses, totalExpensesAmount]);
 
   // Format currency in INR
   const formatCurrency = (val) => {
@@ -91,7 +95,7 @@ export default function Dashboard() {
   // Monthly Expense Trend
   const monthlyTrendData = useMemo(() => {
     const monthMap = {};
-    expenses.forEach((item) => {
+    activeExpenses.forEach((item) => {
       if (!item.expenseDate) return;
       const date = new Date(item.expenseDate);
       const key = date.toLocaleString('default', { month: 'short', year: '2-digit' });
@@ -109,12 +113,12 @@ export default function Dashboard() {
       return [{ month: cur, total: 0 }];
     }
     return result;
-  }, [expenses]);
+  }, [activeExpenses]);
 
   // Category Breakdown Data
   const categoryData = useMemo(() => {
     const catMap = {};
-    expenses.forEach((item) => {
+    activeExpenses.forEach((item) => {
       const cat = item.category || 'Other';
       catMap[cat] = (catMap[cat] || 0) + Number(item.amount);
     });
@@ -123,12 +127,12 @@ export default function Dashboard() {
       name,
       value: catMap[name],
     }));
-  }, [expenses]);
+  }, [activeExpenses]);
 
   // Event-wise Spending Data
   const eventSpendingData = useMemo(() => {
     const eventMap = {};
-    expenses.forEach((item) => {
+    activeExpenses.forEach((item) => {
       const eName = item.event?.eventName || `Event #${item.event?.id || 'Unknown'}`;
       eventMap[eName] = (eventMap[eName] || 0) + Number(item.amount);
     });

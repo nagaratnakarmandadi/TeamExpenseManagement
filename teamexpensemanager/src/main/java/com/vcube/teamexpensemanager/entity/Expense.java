@@ -2,9 +2,11 @@ package com.vcube.teamexpensemanager.entity;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonManagedReference;
 
 import jakarta.persistence.CascadeType;
@@ -52,17 +54,50 @@ public class Expense {
 	@Column(name = "split_type")
 	private SplitType splitType = SplitType.EQUAL;
 
+	@Enumerated(EnumType.STRING)
+	@Column(name = "approval_status")
+	private ApprovalStatus approvalStatus = ApprovalStatus.APPROVED;
+
+	@ManyToOne
+	@JoinColumn(name = "approved_by")
+	@JsonIgnoreProperties({ "events", "password" })
+	private User approvedBy;
+
+	@Column(name = "approved_at")
+	private LocalDateTime approvedAt;
+
+	@Column(name = "rejection_reason", length = 300)
+	private String rejectionReason;
+
+	@Column(name = "vendor_name", length = 150)
+	private String vendorName;
+
+	@Column(name = "gstin", length = 20)
+	private String gstin;
+
+	@Column(name = "invoice_number", length = 80)
+	private String invoiceNumber;
+
+	@Column(name = "is_reimbursable")
+	private Boolean isReimbursable = Boolean.TRUE;
+
 	@ManyToOne
 	@JoinColumn(name = "event_id", nullable = false)
+	@JsonIgnoreProperties({ "members", "expenses" })
 	private Event event;
 
 	@ManyToOne
 	@JoinColumn(name = "paid_by", nullable = false)
+	@JsonIgnoreProperties({ "events", "password" })
 	private User paidBy;
 
 	@OneToMany(mappedBy = "expense", cascade = CascadeType.ALL, orphanRemoval = true)
-	@JsonManagedReference
+	@JsonManagedReference("expense-splits")
 	private List<ExpenseSplit> splits = new ArrayList<>();
+
+	@OneToMany(mappedBy = "expense", cascade = CascadeType.ALL, orphanRemoval = true)
+	@JsonManagedReference("expense-attachments")
+	private List<ExpenseAttachment> attachments = new ArrayList<>();
 
 	public void addSplit(ExpenseSplit split) {
 		splits.add(split);
