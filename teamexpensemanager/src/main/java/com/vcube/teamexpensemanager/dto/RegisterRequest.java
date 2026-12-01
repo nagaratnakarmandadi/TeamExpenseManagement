@@ -18,5 +18,9 @@ public record RegisterRequest(
     @Size(min = 6, message = "Password must be at least 6 characters")
     String password,
 
-    Role role
+    Role role,
+
+    String organizationName,
+
+    String inviteCode
 ) {}

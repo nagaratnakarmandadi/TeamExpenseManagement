@@ -46,6 +46,7 @@ public class UserController {
 	}
 
 	@GetMapping("/getUser/{id}")
+	@PreAuthorize("@accessControlService.isSameOrganization(#id)")
 	User findUser(@PathVariable Long id) {
 		return userService.getUserById(id);
 	}
@@ -75,6 +76,7 @@ public class UserController {
 	}
 
 	@DeleteMapping("/deleteUser/{id}")
+	@PreAuthorize("hasRole('ADMIN') and @accessControlService.isSameOrganization(#id)")
 	void deleteUser(@PathVariable Long id) {
 		userService.deleteUser(id);
 	}

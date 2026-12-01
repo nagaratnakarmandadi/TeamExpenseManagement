@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,12 +43,25 @@ public class UserServiceImpl implements UserService {
 		user.setPassword(passwordEncoder.encode("password123"));
 		user.setRole(Role.MEMBER);
 
+		Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+		if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())) {
+			userRepository.findByEmail(auth.getName())
+					.ifPresent(caller -> user.setOrganization(caller.getOrganization()));
+		}
+
 		return userRepository.save(user);
 	}
 
 	@Override
 	@Transactional(readOnly = true)
 	public List<User> getAllUsers() {
+		Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+		if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())) {
+			User caller = userRepository.findByEmail(auth.getName()).orElse(null);
+			if (caller != null && caller.getOrganization() != null) {
+				return userRepository.findByOrganizationId(caller.getOrganization().getId());
+			}
+		}
 		return userRepository.findAll();
 	}
 

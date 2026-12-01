@@ -8,5 +8,8 @@ public record AuthResponse(
     Long id,
     String name,
     String email,
-    Role role
+    Role role,
+    Long organizationId,
+    String organizationName,
+    String organizationInviteCode
 ) {}

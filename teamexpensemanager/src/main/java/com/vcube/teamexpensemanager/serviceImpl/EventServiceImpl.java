@@ -60,6 +60,7 @@ public class EventServiceImpl implements EventService {
 			creator = userRepo.findByEmail(auth.getName()).orElse(null);
 			if (creator != null) {
 				event.setCreatedBy(creator);
+				event.setOrganization(creator.getOrganization());
 			}
 		}
 
@@ -86,7 +87,7 @@ public class EventServiceImpl implements EventService {
 			return all;
 		}
 		User user = userRepo.findByEmail(auth.getName()).orElse(null);
-		if (user == null || user.getRole() == Role.ADMIN) {
+		if (user == null) {
 			return all;
 		}
 		return all.stream()

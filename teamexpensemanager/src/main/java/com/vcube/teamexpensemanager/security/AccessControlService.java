@@ -36,22 +36,13 @@ public class AccessControlService {
         if (eventId == null) {
             return true;
         }
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getPrincipal())) {
-            return false;
-        }
-
-        User user = userRepository.findByEmail(auth.getName()).orElse(null);
+        User user = getAuthenticatedUser();
         if (user == null) {
             return false;
-        }
-        if (user.getRole() == Role.ADMIN) {
-            return true;
         }
 
         Event event = eventRepository.findById(eventId).orElse(null);
         if (event == null) {
-            // Let controller/service return 404 Not Found
             return true;
         }
 
@@ -84,27 +75,56 @@ public class AccessControlService {
         if (userId == null) {
             return false;
         }
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getPrincipal())) {
-            return false;
-        }
-        User user = userRepository.findByEmail(auth.getName()).orElse(null);
+        User user = getAuthenticatedUser();
         return user != null && user.getId().equals(userId);
     }
 
+    public boolean isSameOrganization(Long targetUserId) {
+        if (targetUserId == null) {
+            return true;
+        }
+        User caller = getAuthenticatedUser();
+        if (caller == null) {
+            return false;
+        }
+        User target = userRepository.findById(targetUserId).orElse(null);
+        if (target == null) {
+            return true;
+        }
+        if (caller.getOrganization() != null && target.getOrganization() != null) {
+            return caller.getOrganization().getId().equals(target.getOrganization().getId());
+        }
+        return true;
+    }
+
     public boolean isEventParticipantOrCreator(Event event, User user) {
+        // Explicit membership (e.g. via accepted invitation) always grants access
+        boolean isMember = event.getMembers() != null && event.getMembers().stream()
+                .anyMatch(m -> m.getId().equals(user.getId()));
+        if (isMember) {
+            return true;
+        }
+
+        // Strict tenant boundary check: ADMINs are scoped strictly to their own Organization
+        if (user.getOrganization() != null && event.getOrganization() != null
+                && !user.getOrganization().getId().equals(event.getOrganization().getId())) {
+            return false;
+        }
+
         if (user.getRole() == Role.ADMIN) {
             return true;
         }
         if (event.getCreatedBy() != null && event.getCreatedBy().getId().equals(user.getId())) {
             return true;
         }
-        boolean isMember = event.getMembers() != null && event.getMembers().stream()
-                .anyMatch(m -> m.getId().equals(user.getId()));
-        if (isMember) {
-            return true;
-        }
-        // Backward compatibility for legacy unowned seed events with no members
         return event.getCreatedBy() == null && (event.getMembers() == null || event.getMembers().isEmpty());
+    }
+
+    private User getAuthenticatedUser() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getPrincipal())) {
+            return null;
+        }
+        return userRepository.findByEmail(auth.getName()).orElse(null);
     }
 }

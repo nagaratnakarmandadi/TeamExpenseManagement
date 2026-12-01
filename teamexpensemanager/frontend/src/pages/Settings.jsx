@@ -7,11 +7,14 @@ import {
   QrCode,
   Save,
   User,
-  Key
+  Key,
+  Building2,
+  Copy
 } from 'lucide-react';
 import api from '../services/api';
 import { userService } from '../services/userService';
 import { authService } from '../services/authService';
+import { organizationService } from '../services/organizationService';
 
 export default function Settings() {
   const [backendStatus, setBackendStatus] = useState('checking');
@@ -34,9 +37,17 @@ export default function Settings() {
   const [savingPwd, setSavingPwd] = useState(false);
   const [pwdFeedback, setPwdFeedback] = useState(null);
 
+  // Organization / Workspace Card
+  const currentUser = authService.getUser();
+  const isAdmin = currentUser?.role === 'ADMIN';
+  const [orgForm, setOrgForm] = useState({ name: '', slug: '', inviteCode: '', gstin: '' });
+  const [savingOrg, setSavingOrg] = useState(false);
+  const [orgFeedback, setOrgFeedback] = useState(null);
+
   useEffect(() => {
     checkConnection();
     loadMyProfile();
+    loadOrganization();
   }, []);
 
   const checkConnection = async () => {
@@ -132,6 +143,51 @@ export default function Settings() {
     }
   };
 
+  const loadOrganization = async () => {
+    try {
+      const org = await organizationService.getCurrentOrganization();
+      setOrgForm({
+        name: org.name || '',
+        slug: org.slug || '',
+        inviteCode: org.inviteCode || '',
+        gstin: org.gstin || '',
+      });
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSaveOrg = async (e) => {
+    e.preventDefault();
+    if (!orgForm.name.trim()) {
+      setOrgFeedback({ type: 'danger', message: 'Workspace name is required.' });
+      return;
+    }
+    try {
+      setSavingOrg(true);
+      setOrgFeedback(null);
+      const updated = await organizationService.updateCurrentOrganization({
+        name: orgForm.name.trim(),
+        gstin: orgForm.gstin.trim() || null,
+      });
+      const stored = localStorage.getItem('auth_user');
+      if (stored) {
+        try {
+          const parsed = JSON.parse(stored);
+          parsed.organizationName = updated.name;
+          localStorage.setItem('auth_user', JSON.stringify(parsed));
+        } catch {
+          // ignore
+        }
+      }
+      setOrgFeedback({ type: 'success', message: 'Workspace details updated.' });
+    } catch (err) {
+      setOrgFeedback({ type: 'danger', message: err.message || 'Failed to update workspace.' });
+    } finally {
+      setSavingOrg(false);
+    }
+  };
+
   return (
     <div>
       <div className="page-header">
@@ -145,6 +201,80 @@ export default function Settings() {
             <RefreshCw size={14} />
             <span>Retest Connection</span>
           </button>
+        </div>
+      </div>
+
+      {/* Workspace / Organization Multi-Tenant Card */}
+      <div className="card" style={{ marginBottom: '24px' }}>
+        <div className="card-header">
+          <div>
+            <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Building2 size={18} color="var(--primary)" />
+              <span>Workspace & Organization Isolation</span>
+            </h3>
+            <p className="card-subtitle">Share your workspace invite code with teammates to onboard them directly into your isolated tenant</p>
+          </div>
+          {orgForm.inviteCode && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                navigator.clipboard?.writeText(orgForm.inviteCode);
+                setOrgFeedback({ type: 'success', message: `Copied invite code: ${orgForm.inviteCode}` });
+              }}
+              style={{ gap: '6px' }}
+            >
+              <Copy size={13} />
+              <span>Invite Code: {orgForm.inviteCode}</span>
+            </button>
+          )}
+        </div>
+        <div className="card-body">
+          {orgFeedback && (
+            <div className={`alert alert-${orgFeedback.type}`} style={{ marginBottom: '16px' }}>
+              {orgFeedback.type === 'danger' ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}
+              <div>{orgFeedback.message}</div>
+            </div>
+          )}
+
+          <form onSubmit={handleSaveOrg}>
+            <div className="form-row">
+              <div className="form-group">
+                <label className="form-label">Workspace Name <span className="req">*</span></label>
+                <input
+                  type="text"
+                  className="form-control"
+                  value={orgForm.name}
+                  disabled={!isAdmin}
+                  onChange={(e) => setOrgForm({ ...orgForm, name: e.target.value })}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Organization GSTIN (Optional)</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="15-char corporate GSTIN"
+                  value={orgForm.gstin}
+                  disabled={!isAdmin}
+                  onChange={(e) => setOrgForm({ ...orgForm, gstin: e.target.value.toUpperCase() })}
+                />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px' }}>
+              <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                Workspace Slug: <code>{orgForm.slug || 'default-team'}</code>
+              </span>
+              {isAdmin && (
+                <button type="submit" className="btn btn-primary btn-sm" disabled={savingOrg} style={{ gap: '6px' }}>
+                  <Save size={14} />
+                  <span>{savingOrg ? 'Saving...' : 'Save Workspace'}</span>
+                </button>
+              )}
+            </div>
+          </form>
         </div>
       </div>
 
@@ -367,6 +497,7 @@ export default function Settings() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {[
                 ['Core Entities', 'user71, event71, expenses71, event_members'],
+                ['Multi-Tenant Workspaces', 'organizations71'],
                 ['Expense Splits', 'expense_splits71'],
                 ['Settlements Ledger', 'settlements71'],
                 ['Receipts Storage', 'expense_attachments71'],

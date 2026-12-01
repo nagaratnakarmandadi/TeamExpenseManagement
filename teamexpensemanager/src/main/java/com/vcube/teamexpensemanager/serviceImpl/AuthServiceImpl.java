@@ -1,5 +1,9 @@
 package com.vcube.teamexpensemanager.serviceImpl;
 
+import java.time.LocalDateTime;
+import java.util.Locale;
+import java.util.UUID;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.Authentication;
@@ -12,10 +16,12 @@ import com.vcube.teamexpensemanager.dto.AuthResponse;
 import com.vcube.teamexpensemanager.dto.ChangePasswordRequest;
 import com.vcube.teamexpensemanager.dto.LoginRequest;
 import com.vcube.teamexpensemanager.dto.RegisterRequest;
+import com.vcube.teamexpensemanager.entity.Organization;
 import com.vcube.teamexpensemanager.entity.Role;
 import com.vcube.teamexpensemanager.entity.User;
 import com.vcube.teamexpensemanager.exceptions.BadRequestException;
 import com.vcube.teamexpensemanager.exceptions.ResourceNotFoundException;
+import com.vcube.teamexpensemanager.repository.OrganizationRepository;
 import com.vcube.teamexpensemanager.repository.UserRepository;
 import com.vcube.teamexpensemanager.security.JwtTokenProvider;
 import com.vcube.teamexpensemanager.service.AuthService;
@@ -26,6 +32,9 @@ public class AuthServiceImpl implements AuthService {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private OrganizationRepository organizationRepository;
 
     @Autowired
     private PasswordEncoder passwordEncoder;
@@ -39,39 +48,46 @@ public class AuthServiceImpl implements AuthService {
             throw new BadRequestException("Email is already registered: " + request.email());
         }
 
+        Authentication currentAuth = SecurityContextHolder.getContext().getAuthentication();
+        boolean isCallerAuthenticated = currentAuth != null
+                && currentAuth.isAuthenticated()
+                && !"anonymousUser".equals(currentAuth.getPrincipal());
+        boolean isCallerAdmin = isCallerAuthenticated
+                && currentAuth.getAuthorities().stream()
+                        .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+
         User user = new User();
         user.setName(request.name().trim());
         user.setEmail(request.email().trim().toLowerCase());
         user.setPassword(passwordEncoder.encode(request.password()));
 
-        // Only an authenticated ADMIN can assign privileged roles (ADMIN / MANAGER) during registration
-        Authentication currentAuth = SecurityContextHolder.getContext().getAuthentication();
-        boolean isCallerAdmin = currentAuth != null
-                && currentAuth.isAuthenticated()
-                && !"anonymousUser".equals(currentAuth.getPrincipal())
-                && currentAuth.getAuthorities().stream()
-                        .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+        Organization targetOrg;
+        Role assignedRole;
 
-        Role requestedRole = request.role();
-        if (isCallerAdmin && requestedRole != null) {
-            user.setRole(requestedRole);
-        } else if (requestedRole == Role.VIEWER) {
-            user.setRole(Role.VIEWER);
+        if (isCallerAdmin) {
+            User adminCaller = userRepository.findByEmail(currentAuth.getName()).orElse(null);
+            targetOrg = adminCaller != null && adminCaller.getOrganization() != null
+                    ? adminCaller.getOrganization()
+                    : getOrCreateDefaultOrganization();
+            assignedRole = request.role() != null ? request.role() : Role.MEMBER;
+        } else if (request.organizationName() != null && !request.organizationName().isBlank()) {
+            // Public signup creating a brand-new isolated workspace: creator is ADMIN of their own workspace
+            targetOrg = createOrganization(request.organizationName().trim());
+            assignedRole = Role.ADMIN;
+        } else if (request.inviteCode() != null && !request.inviteCode().isBlank()) {
+            targetOrg = organizationRepository.findByInviteCodeIgnoreCase(request.inviteCode().trim())
+                    .orElseThrow(() -> new BadRequestException("Invalid workspace invite code"));
+            assignedRole = request.role() == Role.VIEWER ? Role.VIEWER : Role.MEMBER;
         } else {
-            user.setRole(Role.MEMBER);
+            targetOrg = getOrCreateDefaultOrganization();
+            assignedRole = request.role() == Role.VIEWER ? Role.VIEWER : Role.MEMBER;
         }
 
-        User savedUser = userRepository.save(user);
-        String token = tokenProvider.generateToken(savedUser.getId(), savedUser.getEmail(), savedUser.getRole());
+        user.setOrganization(targetOrg);
+        user.setRole(assignedRole);
 
-        return new AuthResponse(
-                token,
-                "Bearer",
-                savedUser.getId(),
-                savedUser.getName(),
-                savedUser.getEmail(),
-                savedUser.getRole()
-        );
+        User savedUser = userRepository.save(user);
+        return buildAuthResponse(savedUser);
     }
 
     @Override
@@ -80,7 +96,6 @@ public class AuthServiceImpl implements AuthService {
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new BadCredentialsException("Invalid email or password"));
 
-        // Backward compatibility for existing users without initialized password
         if (user.getPassword() == null || user.getPassword().isBlank()) {
             user.setPassword(passwordEncoder.encode(request.password()));
             userRepository.save(user);
@@ -92,32 +107,18 @@ public class AuthServiceImpl implements AuthService {
             user.setRole(Role.MEMBER);
             userRepository.save(user);
         }
+        if (user.getOrganization() == null) {
+            user.setOrganization(getOrCreateDefaultOrganization());
+            userRepository.save(user);
+        }
 
-        String token = tokenProvider.generateToken(user.getId(), user.getEmail(), user.getRole());
-
-        return new AuthResponse(
-                token,
-                "Bearer",
-                user.getId(),
-                user.getName(),
-                user.getEmail(),
-                user.getRole()
-        );
+        return buildAuthResponse(user);
     }
 
     @Override
     public AuthResponse getCurrentUser() {
         User user = getAuthenticatedUser();
-        String token = tokenProvider.generateToken(user.getId(), user.getEmail(), user.getRole());
-
-        return new AuthResponse(
-                token,
-                "Bearer",
-                user.getId(),
-                user.getName(),
-                user.getEmail(),
-                user.getRole()
-        );
+        return buildAuthResponse(user);
     }
 
     @Override
@@ -141,5 +142,52 @@ public class AuthServiceImpl implements AuthService {
         }
         user.setPassword(passwordEncoder.encode(request.newPassword()));
         userRepository.save(user);
+    }
+
+    private AuthResponse buildAuthResponse(User user) {
+        String token = tokenProvider.generateToken(user.getId(), user.getEmail(), user.getRole());
+        Organization org = user.getOrganization();
+        return new AuthResponse(
+                token,
+                "Bearer",
+                user.getId(),
+                user.getName(),
+                user.getEmail(),
+                user.getRole(),
+                org != null ? org.getId() : null,
+                org != null ? org.getName() : null,
+                org != null ? org.getInviteCode() : null
+        );
+    }
+
+    private Organization getOrCreateDefaultOrganization() {
+        return organizationRepository.findBySlug("default-team")
+                .orElseGet(() -> {
+                    Organization org = new Organization();
+                    org.setName("Default Workspace");
+                    org.setSlug("default-team");
+                    org.setInviteCode("TEAM-DEFAULT");
+                    org.setCreatedAt(LocalDateTime.now());
+                    return organizationRepository.save(org);
+                });
+    }
+
+    private Organization createOrganization(String name) {
+        String baseSlug = name.toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9]+", "-")
+                .replaceAll("^-|-$", "");
+        if (baseSlug.isBlank()) {
+            baseSlug = "workspace";
+        }
+        String slug = organizationRepository.existsBySlug(baseSlug)
+                ? baseSlug + "-" + UUID.randomUUID().toString().substring(0, 6)
+                : baseSlug;
+
+        Organization org = new Organization();
+        org.setName(name);
+        org.setSlug(slug);
+        org.setInviteCode("TEAM-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase(Locale.ROOT));
+        org.setCreatedAt(LocalDateTime.now());
+        return organizationRepository.save(org);
     }
 }

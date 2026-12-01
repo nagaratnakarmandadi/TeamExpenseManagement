@@ -16,6 +16,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.JoinTable;
 import jakarta.persistence.ManyToMany;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -56,6 +57,10 @@ public class User {
 
 	@Column(name = "phone", length = 30)
 	private String phone;
+
+	@ManyToOne
+	@JoinColumn(name = "organization_id")
+	private Organization organization;
 
 	@ManyToMany
 	@JoinTable(name = "event_members", joinColumns = @JoinColumn(name = "user_id"), inverseJoinColumns = @JoinColumn(name = "event_id"))

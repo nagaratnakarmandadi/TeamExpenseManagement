@@ -12,7 +12,10 @@ export default function Login() {
     name: '',
     email: 'admin@team.io',
     password: 'password123',
-    role: 'ADMIN',
+    role: 'MEMBER',
+    workspaceMode: 'create', // 'create' | 'join' | 'default'
+    organizationName: '',
+    inviteCode: '',
   });
 
   const [error, setError] = useState(null);
@@ -41,6 +44,8 @@ export default function Login() {
           email: formData.email.trim().toLowerCase(),
           password: formData.password,
           role: formData.role,
+          organizationName: formData.workspaceMode === 'create' ? formData.organizationName.trim() || null : null,
+          inviteCode: formData.workspaceMode === 'join' ? formData.inviteCode.trim() || null : null,
         });
         setSuccess('Account created successfully! Entering workspace...');
         setTimeout(() => {
@@ -272,17 +277,62 @@ export default function Login() {
             </div>
 
             {mode === 'register' && (
-              <div className="form-group">
-                <label className="form-label">Account Role <span className="req">*</span></label>
-                <select
-                  className="form-control"
-                  value={formData.role === 'VIEWER' ? 'VIEWER' : 'MEMBER'}
-                  onChange={(e) => setFormData({ ...formData, role: e.target.value })}
-                >
-                  <option value="MEMBER">Member (Standard)</option>
-                  <option value="VIEWER">Viewer (Read-Only)</option>
-                </select>
-              </div>
+              <>
+                <div className="form-group">
+                  <label className="form-label">Workspace Onboarding</label>
+                  <select
+                    className="form-control"
+                    value={formData.workspaceMode}
+                    onChange={(e) => setFormData({ ...formData, workspaceMode: e.target.value })}
+                  >
+                    <option value="create">Create New Team / Organization Workspace</option>
+                    <option value="join">Join Existing Workspace via Invite Code</option>
+                    <option value="default">Join Default Workspace</option>
+                  </select>
+                </div>
+
+                {formData.workspaceMode === 'create' && (
+                  <div className="form-group">
+                    <label className="form-label">Workspace / Team Name <span className="req">*</span></label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      placeholder="e.g. Acme Engineering or Goa Squad"
+                      value={formData.organizationName}
+                      onChange={(e) => setFormData({ ...formData, organizationName: e.target.value })}
+                      required
+                    />
+                  </div>
+                )}
+
+                {formData.workspaceMode === 'join' && (
+                  <div className="form-group">
+                    <label className="form-label">Workspace Invite Code <span className="req">*</span></label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      placeholder="e.g. TEAM-A1B2C3"
+                      value={formData.inviteCode}
+                      onChange={(e) => setFormData({ ...formData, inviteCode: e.target.value.toUpperCase() })}
+                      required
+                    />
+                  </div>
+                )}
+
+                {formData.workspaceMode !== 'create' && (
+                  <div className="form-group">
+                    <label className="form-label">Account Role <span className="req">*</span></label>
+                    <select
+                      className="form-control"
+                      value={formData.role === 'VIEWER' ? 'VIEWER' : 'MEMBER'}
+                      onChange={(e) => setFormData({ ...formData, role: e.target.value })}
+                    >
+                      <option value="MEMBER">Member (Standard)</option>
+                      <option value="VIEWER">Viewer (Read-Only)</option>
+                    </select>
+                  </div>
+                )}
+              </>
             )}
 
             <button

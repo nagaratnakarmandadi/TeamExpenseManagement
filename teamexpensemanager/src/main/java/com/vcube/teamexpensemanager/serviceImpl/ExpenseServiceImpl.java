@@ -95,7 +95,7 @@ public class ExpenseServiceImpl implements ExpenseService {
 			return all;
 		}
 		User user = userRepository.findByEmail(auth.getName()).orElse(null);
-		if (user == null || user.getRole() == Role.ADMIN) {
+		if (user == null) {
 			return all;
 		}
 		return all.stream()

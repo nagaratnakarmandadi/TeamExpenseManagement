@@ -128,7 +128,7 @@ export default function Navbar({ onMenuToggle, onOpenNewExpense }) {
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <span style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)' }}>
-              Expense Workspace
+              {currentUser?.organizationName || 'Expense Workspace'}
             </span>
             <span
               style={{

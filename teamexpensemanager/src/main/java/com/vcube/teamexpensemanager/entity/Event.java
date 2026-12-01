@@ -69,6 +69,10 @@ public class Event {
 	@JsonIgnoreProperties({ "events", "password" })
 	private User createdBy;
 
+	@ManyToOne
+	@JoinColumn(name = "organization_id")
+	private Organization organization;
+
 	@ManyToMany(mappedBy = "events")
 	@JsonIgnoreProperties("events")
 	private Set<User> members = new HashSet<>();

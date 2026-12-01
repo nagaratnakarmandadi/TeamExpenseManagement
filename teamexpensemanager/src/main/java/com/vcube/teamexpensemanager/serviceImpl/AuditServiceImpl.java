@@ -79,7 +79,7 @@ public class AuditServiceImpl implements AuditService {
         }
 
         User user = userRepository.findByEmail(auth.getName()).orElse(null);
-        if (user == null || user.getRole() == Role.ADMIN) {
+        if (user == null) {
             return recent;
         }
 

@@ -394,4 +394,86 @@ class ApiIntegrationTest {
                                 """))
                 .andExpect(status().isOk());
     }
+
+    @Test
+    void multiTenantIsolation_separateOrganizationsCannotAccessEachOther() throws Exception {
+        // Default workspace admin & event
+        MvcResult defaultLogin = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"admin@team.io","password":"password123"}
+                                """))
+                .andExpect(status().isOk())
+                .andReturn();
+        String defaultToken = JsonPath.read(defaultLogin.getResponse().getContentAsString(), "$.token");
+        Number defaultAdminId = JsonPath.read(defaultLogin.getResponse().getContentAsString(), "$.id");
+
+        MvcResult defaultEventRes = mockMvc.perform(post("/api/v1/events")
+                        .header("Authorization", "Bearer " + defaultToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"eventName":"Default Org Private Event","location":"Delhi"}
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+        Number defaultEventId = JsonPath.read(defaultEventRes.getResponse().getContentAsString(), "$.id");
+
+        // Tenant 2 registers with new organizationName -> becomes ADMIN of Acme Corp
+        MvcResult acmeReg = mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Acme Boss","email":"boss@acme_ci.io","password":"password123","organizationName":"Acme Corp"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.role").value("ADMIN"))
+                .andExpect(jsonPath("$.organizationName").value("Acme Corp"))
+                .andReturn();
+
+        String acmeToken = JsonPath.read(acmeReg.getResponse().getContentAsString(), "$.token");
+        String acmeInviteCode = JsonPath.read(acmeReg.getResponse().getContentAsString(), "$.organizationInviteCode");
+
+        // Second user joins Acme Corp via inviteCode -> MEMBER of Acme Corp
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Acme Dev","email":"dev@acme_ci.io","password":"password123","inviteCode":"%s"}
+                                """.formatted(acmeInviteCode)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.role").value("MEMBER"))
+                .andExpect(jsonPath("$.organizationName").value("Acme Corp"));
+
+        // Acme Admin updates org GSTIN and views only Acme's 2 users & 0 cross-tenant events
+        mockMvc.perform(put("/api/v1/organizations/current")
+                        .header("Authorization", "Bearer " + acmeToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Acme Corp India","gstin":"29AABCA1234F1Z5"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Acme Corp India"))
+                .andExpect(jsonPath("$.gstin").value("29AABCA1234F1Z5"));
+
+        mockMvc.perform(get("/api/users/getUsersList")
+                        .header("Authorization", "Bearer " + acmeToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+
+        mockMvc.perform(get("/api/v1/events")
+                        .header("Authorization", "Bearer " + acmeToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+
+        // Cross-tenant isolation: Acme Admin is blocked (403) from Default Workspace users & events
+        mockMvc.perform(get("/api/v1/events/" + defaultEventId)
+                        .header("Authorization", "Bearer " + acmeToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/users/getUser/" + defaultAdminId)
+                        .header("Authorization", "Bearer " + acmeToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/users/deleteUser/" + defaultAdminId)
+                        .header("Authorization", "Bearer " + acmeToken))
+                .andExpect(status().isForbidden());
+    }
 }
