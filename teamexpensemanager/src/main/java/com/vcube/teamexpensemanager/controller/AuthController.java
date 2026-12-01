@@ -46,4 +46,9 @@ public class AuthController {
     public ResponseEntity<AuthResponse> getCurrentUser() {
         return ResponseEntity.ok(authService.getCurrentUser());
     }
+
+    @GetMapping("/health")
+    public ResponseEntity<Map<String, String>> health() {
+        return ResponseEntity.ok(Map.of("status", "UP", "service", "teamexpensemanager"));
+    }
 }

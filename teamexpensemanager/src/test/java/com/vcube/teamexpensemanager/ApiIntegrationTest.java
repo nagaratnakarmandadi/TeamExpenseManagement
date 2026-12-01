@@ -50,6 +50,13 @@ class ApiIntegrationTest {
     }
 
     @Test
+    void healthEndpoint_isPublicAndReturnsUp() throws Exception {
+        mockMvc.perform(get("/api/auth/health"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+    }
+
+    @Test
     void unauthenticatedRequestsToProtectedApis_return401() throws Exception {
         mockMvc.perform(get("/api/expenses"))
                 .andExpect(status().isUnauthorized());

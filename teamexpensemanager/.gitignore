@@ -32,5 +32,6 @@ build/
 ### VS Code ###
 .vscode/
 
-### Uploaded Receipts ###
+### Uploaded Receipts & Local Secrets ###
 uploads/
+.env

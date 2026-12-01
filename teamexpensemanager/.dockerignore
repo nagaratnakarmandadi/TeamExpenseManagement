@@ -1,0 +1,14 @@
+target/
+frontend/node_modules/
+frontend/dist/
+uploads/
+.git/
+.gitignore
+.mvn/wrapper/*.jar
+*.log
+.env
+.vscode/
+.idea/
+.settings/
+.classpath
+.project
