@@ -37,7 +37,15 @@ services:
       APP_JWT_SECRET: ${APP_JWT_SECRET:-ChangeThisToAStrong256BitProductionJwtSecretKey2026!}
       APP_JWT_EXPIRATION_MS: ${APP_JWT_EXPIRATION_MS:-604800000}
       APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-http://localhost:9191,http://localhost:5173}
+      SPRING_FLYWAY_ENABLED: ${SPRING_FLYWAY_ENABLED:-true}
+      APP_STORAGE_PROVIDER: ${APP_STORAGE_PROVIDER:-local}
       APP_UPLOAD_DIR: /app/uploads/receipts
+      APP_S3_ENDPOINT: ${APP_S3_ENDPOINT:-}
+      APP_S3_REGION: ${APP_S3_REGION:-us-east-1}
+      APP_S3_BUCKET: ${APP_S3_BUCKET:-}
+      APP_S3_ACCESS_KEY: ${APP_S3_ACCESS_KEY:-}
+      APP_S3_SECRET_KEY: ${APP_S3_SECRET_KEY:-}
+      APP_S3_PATH_STYLE: ${APP_S3_PATH_STYLE:-true}
       SPRINGDOC_SWAGGER_UI_ENABLED: ${SPRINGDOC_SWAGGER_UI_ENABLED:-false}
     volumes:
       - receipt_uploads:/app/uploads/receipts

@@ -50,6 +50,9 @@ public class ExpenseAttachment {
     @Column(nullable = false)
     private String storagePath;
 
+    @Column(name = "storage_provider", nullable = false, length = 30)
+    private String storageProvider = "local";
+
     @Column(nullable = false)
     private LocalDateTime uploadedAt;
 

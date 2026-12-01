@@ -1,19 +1,13 @@
 package com.vcube.teamexpensemanager.serviceImpl;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
-import org.springframework.core.io.UrlResource;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -31,6 +25,7 @@ import com.vcube.teamexpensemanager.repository.ExpenseRepository;
 import com.vcube.teamexpensemanager.repository.UserRepository;
 import com.vcube.teamexpensemanager.service.AttachmentService;
 import com.vcube.teamexpensemanager.service.AuditService;
+import com.vcube.teamexpensemanager.service.ReceiptStorageProvider;
 
 @Service
 @Transactional
@@ -40,7 +35,7 @@ public class AttachmentServiceImpl implements AttachmentService {
             "image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"
     );
 
-    private final Path uploadRoot;
+    private final ReceiptStorageProvider storageProvider;
 
     @Autowired
     private ExpenseRepository expenseRepository;
@@ -54,13 +49,22 @@ public class AttachmentServiceImpl implements AttachmentService {
     @Autowired(required = false)
     private AuditService auditService;
 
-    public AttachmentServiceImpl(@Value("${app.upload.dir:uploads/receipts}") String uploadDir) {
-        this.uploadRoot = Paths.get(uploadDir).toAbsolutePath().normalize();
-        try {
-            Files.createDirectories(this.uploadRoot);
-        } catch (IOException ex) {
-            throw new RuntimeException("Could not initialize receipt upload directory", ex);
-        }
+    @Autowired
+    public AttachmentServiceImpl(ReceiptStorageProvider storageProvider) {
+        this.storageProvider = storageProvider;
+    }
+
+    AttachmentServiceImpl(
+            ReceiptStorageProvider storageProvider,
+            ExpenseRepository expenseRepository,
+            ExpenseAttachmentRepository attachmentRepository,
+            UserRepository userRepository,
+            AuditService auditService) {
+        this.storageProvider = storageProvider;
+        this.expenseRepository = expenseRepository;
+        this.attachmentRepository = attachmentRepository;
+        this.userRepository = userRepository;
+        this.auditService = auditService;
     }
 
     @Override
@@ -82,14 +86,9 @@ public class AttachmentServiceImpl implements AttachmentService {
             throw new BadRequestException("Invalid filename path sequence");
         }
 
-        String safeFileName = UUID.randomUUID() + "_" + originalName.replaceAll("[^a-zA-Z0-9._-]", "_");
-        Path targetLocation = this.uploadRoot.resolve(safeFileName).normalize();
-        if (!targetLocation.startsWith(this.uploadRoot)) {
-            throw new BadRequestException("Invalid target storage path");
-        }
-
-        try {
-            Files.copy(file.getInputStream(), targetLocation, StandardCopyOption.REPLACE_EXISTING);
+        String objectKey = "expenses/" + expenseId + "/" + UUID.randomUUID() + "_" + originalName.replaceAll("[^a-zA-Z0-9._-]", "_");
+        try (var inputStream = file.getInputStream()) {
+            storageProvider.store(objectKey, inputStream, file.getSize(), contentType);
         } catch (IOException ex) {
             throw new RuntimeException("Failed to store receipt file " + originalName, ex);
         }
@@ -105,7 +104,8 @@ public class AttachmentServiceImpl implements AttachmentService {
         attachment.setFileName(originalName);
         attachment.setContentType(contentType);
         attachment.setFileSize(file.getSize());
-        attachment.setStoragePath(safeFileName);
+        attachment.setStoragePath(objectKey);
+        attachment.setStorageProvider(storageProvider.getProviderName());
         attachment.setUploadedAt(LocalDateTime.now());
         attachment.setUploadedBy(uploader);
 
@@ -137,16 +137,7 @@ public class AttachmentServiceImpl implements AttachmentService {
     @Transactional(readOnly = true)
     public Resource loadAttachmentAsResource(Long attachmentId) {
         ExpenseAttachment attachment = getAttachmentById(attachmentId);
-        try {
-            Path filePath = this.uploadRoot.resolve(attachment.getStoragePath()).normalize();
-            Resource resource = new UrlResource(filePath.toUri());
-            if (resource.exists() && resource.isReadable()) {
-                return resource;
-            }
-            throw new ResourceNotFoundException("Receipt file not found on storage: " + attachment.getFileName());
-        } catch (IOException ex) {
-            throw new ResourceNotFoundException("Receipt file could not be read: " + attachment.getFileName());
-        }
+        return storageProvider.load(attachment.getStoragePath(), attachment.getFileName());
     }
 
     @Override
@@ -155,12 +146,7 @@ public class AttachmentServiceImpl implements AttachmentService {
         Long eventId = attachment.getExpense() != null && attachment.getExpense().getEvent() != null
                 ? attachment.getExpense().getEvent().getId() : null;
         String fileName = attachment.getFileName();
-        try {
-            Path filePath = this.uploadRoot.resolve(attachment.getStoragePath()).normalize();
-            Files.deleteIfExists(filePath);
-        } catch (IOException ex) {
-            // Log or continue DB deletion cleanly
-        }
+        storageProvider.delete(attachment.getStoragePath());
         attachmentRepository.delete(attachment);
         if (auditService != null) {
             auditService.record(eventId, "ATTACHMENT", attachmentId, "RECEIPT_DELETED",
