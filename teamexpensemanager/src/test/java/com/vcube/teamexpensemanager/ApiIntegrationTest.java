@@ -1,0 +1,290 @@
+package com.vcube.teamexpensemanager;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.nio.charset.StandardCharsets;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.WebApplicationContext;
+
+import com.jayway.jsonpath.JsonPath;
+
+import jakarta.servlet.Filter;
+
+@SpringBootTest
+@Transactional
+class ApiIntegrationTest {
+
+    @Autowired
+    private WebApplicationContext context;
+
+    @Autowired
+    @Qualifier("springSecurityFilterChain")
+    private Filter springSecurityFilterChain;
+
+    private MockMvc mockMvc;
+
+    @BeforeEach
+    void setUp() {
+        mockMvc = MockMvcBuilders.webAppContextSetup(context)
+                .addFilters(springSecurityFilterChain)
+                .build();
+    }
+
+    @Test
+    void unauthenticatedRequestsToProtectedApis_return401() throws Exception {
+        mockMvc.perform(get("/api/expenses"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/v1/events"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/v1/reports/summary"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void invalidLoginCredentials_return401() throws Exception {
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"admin@team.io","password":"wrong-password"}
+                                """))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void fullWorkflow_authRbacSplitsBudgetsInvitationsApprovalsAttachmentsSettlementsUpiAndReports() throws Exception {
+        // 1. Login seeded ADMIN
+        MvcResult adminLogin = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"admin@team.io","password":"password123"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("ADMIN"))
+                .andReturn();
+
+        String adminToken = JsonPath.read(adminLogin.getResponse().getContentAsString(), "$.token");
+        Number adminId = JsonPath.read(adminLogin.getResponse().getContentAsString(), "$.id");
+
+        // 2. Register a fresh MEMBER user (auto-rolled back by @Transactional)
+        MvcResult memberReg = mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Test Member","email":"testmember_ci@team.io","password":"password123","role":"MEMBER"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.role").value("MEMBER"))
+                .andReturn();
+
+        String memberToken = JsonPath.read(memberReg.getResponse().getContentAsString(), "$.token");
+        Number memberId = JsonPath.read(memberReg.getResponse().getContentAsString(), "$.id");
+
+        // 3. Admin updates UPI handle for settlement deep link
+        mockMvc.perform(put("/api/users/me/profile")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Admin User","upiId":"admin@okhdfc","department":"Finance","phone":"9999999999"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.upiId").value("admin@okhdfc"))
+                .andExpect(jsonPath("$.department").value("Finance"));
+
+        // 4. Create Event with type, status, dates, and budget cap
+        MvcResult eventRes = mockMvc.perform(post("/api/v1/events")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "eventName":"Integration Offsite",
+                                  "location":"Mumbai",
+                                  "eventType":"OFFSITE",
+                                  "status":"ACTIVE",
+                                  "startDate":"2026-12-15",
+                                  "endDate":"2026-12-17",
+                                  "budget":1000.00
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.eventType").value("OFFSITE"))
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andReturn();
+
+        Number eventId = JsonPath.read(eventRes.getResponse().getContentAsString(), "$.id");
+
+        // Add admin as member and invite test member via email
+        mockMvc.perform(post("/api/v1/events/" + eventId + "/members/" + adminId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk());
+
+        MvcResult inviteRes = mockMvc.perform(post("/api/v1/events/" + eventId + "/invitations")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"testmember_ci@team.io","message":"Welcome to offsite"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andReturn();
+
+        String inviteToken = JsonPath.read(inviteRes.getResponse().getContentAsString(), "$.token");
+
+        // Test Member accepts invitation
+        mockMvc.perform(post("/api/v1/invitations/" + inviteToken + "/accept")
+                        .header("Authorization", "Bearer " + memberToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACCEPTED"));
+
+        // 5. Create Expense (900.00 = 90% of budget -> WARNING) with PERCENTAGE split, GSTIN & requireApproval=true
+        String expensePayload = """
+                {
+                  "description":"Client Hotel",
+                  "amount":900.00,
+                  "category":"Accommodation",
+                  "expenseDate":"2026-12-15",
+                  "eventId":%d,
+                  "userId":%d,
+                  "splitType":"PERCENTAGE",
+                  "splits":[
+                    {"userId":%d,"percentage":50.0},
+                    {"userId":%d,"percentage":50.0}
+                  ],
+                  "vendorName":"Grand Hotel",
+                  "gstin":"27AABCT1234F1Z5",
+                  "invoiceNumber":"INV-77",
+                  "isReimbursable":true,
+                  "requireApproval":true
+                }
+                """.formatted(eventId.longValue(), adminId.longValue(), adminId.longValue(), memberId.longValue());
+
+        MvcResult expRes = mockMvc.perform(post("/api/expenses")
+                        .header("Authorization", "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(expensePayload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.approvalStatus").value("PENDING"))
+                .andExpect(jsonPath("$.gstin").value("27AABCT1234F1Z5"))
+                .andExpect(jsonPath("$.splits.length()").value(2))
+                .andReturn();
+
+        Number expenseId = JsonPath.read(expRes.getResponse().getContentAsString(), "$.id");
+
+        // 6. RBAC Check: MEMBER cannot approve -> 403 Forbidden; ADMIN approves -> 200 OK
+        mockMvc.perform(patch("/api/expenses/" + expenseId + "/approval")
+                        .header("Authorization", "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"status":"APPROVED"}
+                                """))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(patch("/api/expenses/" + expenseId + "/approval")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"status":"APPROVED"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvalStatus").value("APPROVED"));
+
+        // 7. Budget summary alert should be WARNING (90%)
+        mockMvc.perform(get("/api/v1/events/" + eventId + "/budget-summary")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.alertLevel").value("WARNING"))
+                .andExpect(jsonPath("$.utilizationPercentage").value(90.0));
+
+        // 8. Upload, list, download, and delete receipt attachment
+        MockMultipartFile receipt = new MockMultipartFile(
+                "file", "hotel_bill.png", "image/png", "PNGDATA".getBytes(StandardCharsets.UTF_8));
+
+        MvcResult uploadRes = mockMvc.perform(multipart("/api/expenses/" + expenseId + "/attachments")
+                        .file(receipt)
+                        .header("Authorization", "Bearer " + memberToken))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.fileName").value("hotel_bill.png"))
+                .andReturn();
+
+        Number attachmentId = JsonPath.read(uploadRes.getResponse().getContentAsString(), "$.id");
+
+        mockMvc.perform(get("/api/expenses/attachments/" + attachmentId + "/download")
+                        .header("Authorization", "Bearer " + memberToken))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(delete("/api/expenses/attachments/" + attachmentId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNoContent());
+
+        // 9. Balances & Suggested Settlements with UPI Deep Link
+        mockMvc.perform(get("/api/v1/events/" + eventId + "/balances")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+
+        MvcResult suggestedRes = mockMvc.perform(get("/api/v1/events/" + eventId + "/suggested-settlements")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].amount").value(450.0))
+                .andExpect(jsonPath("$[0].payeeUpiId").value("admin@okhdfc"))
+                .andReturn();
+
+        String deepLink = JsonPath.read(suggestedRes.getResponse().getContentAsString(), "$[0].upiDeepLink");
+        assertThat(deepLink).startsWith("upi://pay?pa=admin@okhdfc").contains("am=450.00");
+
+        // 10. Record full settlement -> Suggested settlements becomes empty
+        String settlementPayload = """
+                {
+                  "eventId":%d,
+                  "payerId":%d,
+                  "payeeId":%d,
+                  "amount":450.00,
+                  "paymentMethod":"UPI",
+                  "transactionRef":"UPI-TEST-1"
+                }
+                """.formatted(eventId.longValue(), memberId.longValue(), adminId.longValue());
+
+        mockMvc.perform(post("/api/v1/events/" + eventId + "/settlements")
+                        .header("Authorization", "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(settlementPayload))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/v1/events/" + eventId + "/suggested-settlements")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+
+        // 11. Organization Summary Report & Event Status PATCH
+        mockMvc.perform(get("/api/v1/reports/summary")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalEvents").isNumber())
+                .andExpect(jsonPath("$.totalApprovedSpend").isNumber());
+
+        mockMvc.perform(patch("/api/v1/events/" + eventId + "/status")
+                        .param("status", "COMPLETED")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"));
+    }
+}
