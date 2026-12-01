@@ -30,6 +30,7 @@ import com.vcube.teamexpensemanager.repository.ExpenseAttachmentRepository;
 import com.vcube.teamexpensemanager.repository.ExpenseRepository;
 import com.vcube.teamexpensemanager.repository.UserRepository;
 import com.vcube.teamexpensemanager.service.AttachmentService;
+import com.vcube.teamexpensemanager.service.AuditService;
 
 @Service
 @Transactional
@@ -49,6 +50,9 @@ public class AttachmentServiceImpl implements AttachmentService {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired(required = false)
+    private AuditService auditService;
 
     public AttachmentServiceImpl(@Value("${app.upload.dir:uploads/receipts}") String uploadDir) {
         this.uploadRoot = Paths.get(uploadDir).toAbsolutePath().normalize();
@@ -105,7 +109,12 @@ public class AttachmentServiceImpl implements AttachmentService {
         attachment.setUploadedAt(LocalDateTime.now());
         attachment.setUploadedBy(uploader);
 
-        return attachmentRepository.save(attachment);
+        ExpenseAttachment saved = attachmentRepository.save(attachment);
+        if (auditService != null && expense.getEvent() != null) {
+            auditService.record(expense.getEvent().getId(), "ATTACHMENT", saved.getId(), "RECEIPT_UPLOADED",
+                    "Uploaded receipt '" + saved.getFileName() + "' for '" + expense.getDescription() + "'");
+        }
+        return saved;
     }
 
     @Override
@@ -143,6 +152,9 @@ public class AttachmentServiceImpl implements AttachmentService {
     @Override
     public void deleteAttachment(Long attachmentId) {
         ExpenseAttachment attachment = getAttachmentById(attachmentId);
+        Long eventId = attachment.getExpense() != null && attachment.getExpense().getEvent() != null
+                ? attachment.getExpense().getEvent().getId() : null;
+        String fileName = attachment.getFileName();
         try {
             Path filePath = this.uploadRoot.resolve(attachment.getStoragePath()).normalize();
             Files.deleteIfExists(filePath);
@@ -150,5 +162,9 @@ public class AttachmentServiceImpl implements AttachmentService {
             // Log or continue DB deletion cleanly
         }
         attachmentRepository.delete(attachment);
+        if (auditService != null) {
+            auditService.record(eventId, "ATTACHMENT", attachmentId, "RECEIPT_DELETED",
+                    "Deleted receipt '" + fileName + "'");
+        }
     }
 }

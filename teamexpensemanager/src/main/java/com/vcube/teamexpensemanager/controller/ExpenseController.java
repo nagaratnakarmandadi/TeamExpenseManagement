@@ -41,6 +41,7 @@ public class ExpenseController {
 	private AttachmentService attachmentService;
 
 	@PostMapping
+	@PreAuthorize("@accessControlService.canAccessEvent(#request.eventId())")
 	public ResponseEntity<Expense> createExpense(@Valid @RequestBody ExpenseRequest request) {
 		return ResponseEntity.status(HttpStatus.CREATED).body(expenseService.createExpense(request));
 	}
@@ -51,22 +52,25 @@ public class ExpenseController {
 	}
 
 	@GetMapping("/{id}")
+	@PreAuthorize("@accessControlService.canAccessExpense(#id)")
 	public ResponseEntity<Expense> getExpense(@PathVariable Long id) {
 		return ResponseEntity.ok(expenseService.getExpenseById(id));
 	}
 
 	@GetMapping("/event/{eventId}")
+	@PreAuthorize("@accessControlService.canAccessEvent(#eventId)")
 	public ResponseEntity<List<Expense>> getExpensesByEvent(@PathVariable Long eventId) {
 		return ResponseEntity.ok(expenseService.getExpensesByEvent(eventId));
 	}
 
 	@PutMapping("/{id}")
+	@PreAuthorize("@accessControlService.canAccessExpense(#id) and @accessControlService.canAccessEvent(#request.eventId())")
 	public ResponseEntity<Expense> updateExpense(@PathVariable Long id, @Valid @RequestBody ExpenseRequest request) {
 		return ResponseEntity.ok(expenseService.updateExpense(id, request));
 	}
 
 	@PatchMapping("/{id}/approval")
-	@PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
+	@PreAuthorize("hasAnyRole('ADMIN', 'MANAGER') and @accessControlService.canAccessExpense(#id)")
 	public ResponseEntity<Expense> approveOrRejectExpense(
 			@PathVariable Long id,
 			@Valid @RequestBody ExpenseApprovalRequest request) {
@@ -74,12 +78,14 @@ public class ExpenseController {
 	}
 
 	@DeleteMapping("/{id}")
+	@PreAuthorize("@accessControlService.canAccessExpense(#id)")
 	public ResponseEntity<Void> deleteExpense(@PathVariable Long id) {
 		expenseService.deleteExpense(id);
 		return ResponseEntity.noContent().build();
 	}
 
 	@PostMapping(value = "/{id}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+	@PreAuthorize("@accessControlService.canAccessExpense(#id)")
 	public ResponseEntity<ExpenseAttachment> uploadAttachment(
 			@PathVariable Long id,
 			@RequestParam("file") MultipartFile file) {
@@ -87,11 +93,13 @@ public class ExpenseController {
 	}
 
 	@GetMapping("/{id}/attachments")
+	@PreAuthorize("@accessControlService.canAccessExpense(#id)")
 	public ResponseEntity<List<ExpenseAttachment>> getExpenseAttachments(@PathVariable Long id) {
 		return ResponseEntity.ok(attachmentService.getAttachmentsByExpense(id));
 	}
 
 	@GetMapping("/attachments/{attachmentId}/download")
+	@PreAuthorize("@accessControlService.canAccessAttachment(#attachmentId)")
 	public ResponseEntity<Resource> downloadAttachment(@PathVariable Long attachmentId) {
 		ExpenseAttachment meta = attachmentService.getAttachmentById(attachmentId);
 		Resource resource = attachmentService.loadAttachmentAsResource(attachmentId);
@@ -102,6 +110,7 @@ public class ExpenseController {
 	}
 
 	@DeleteMapping("/attachments/{attachmentId}")
+	@PreAuthorize("@accessControlService.canAccessAttachment(#attachmentId)")
 	public ResponseEntity<Void> deleteAttachment(@PathVariable Long attachmentId) {
 		attachmentService.deleteAttachment(attachmentId);
 		return ResponseEntity.noContent().build();

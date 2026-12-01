@@ -104,4 +104,10 @@ export const eventService = {
     const response = await api.post(`/api/v1/invitations/${token}/decline`);
     return response.data;
   },
+
+  // GET /api/v1/events/{eventId}/audit-logs
+  getEventAuditLogs: async (eventId) => {
+    const response = await api.get(`/api/v1/events/${eventId}/audit-logs`);
+    return response.data;
+  },
 };

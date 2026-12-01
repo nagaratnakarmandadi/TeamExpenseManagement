@@ -5,6 +5,8 @@ import java.math.RoundingMode;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -17,7 +19,6 @@ import com.vcube.teamexpensemanager.entity.ApprovalStatus;
 import com.vcube.teamexpensemanager.entity.Event;
 import com.vcube.teamexpensemanager.entity.Expense;
 import com.vcube.teamexpensemanager.entity.Settlement;
-import com.vcube.teamexpensemanager.repository.EventRepository;
 import com.vcube.teamexpensemanager.repository.ExpenseRepository;
 import com.vcube.teamexpensemanager.repository.SettlementRepository;
 import com.vcube.teamexpensemanager.service.EventService;
@@ -30,9 +31,6 @@ public class ReportController {
     private ExpenseRepository expenseRepository;
 
     @Autowired
-    private EventRepository eventRepository;
-
-    @Autowired
     private SettlementRepository settlementRepository;
 
     @Autowired
@@ -40,9 +38,16 @@ public class ReportController {
 
     @GetMapping("/summary")
     public ResponseEntity<Map<String, Object>> getOrganizationSummary() {
-        List<Expense> expenses = expenseRepository.findAll();
-        List<Event> events = eventRepository.findAll();
-        List<Settlement> settlements = settlementRepository.findAll();
+        // Scoped to events accessible to the current user (ADMIN sees all)
+        List<Event> events = eventService.getAllEvents();
+        Set<Long> allowedEventIds = events.stream().map(Event::getId).collect(Collectors.toSet());
+
+        List<Expense> expenses = expenseRepository.findAll().stream()
+                .filter(e -> e.getEvent() != null && allowedEventIds.contains(e.getEvent().getId()))
+                .toList();
+        List<Settlement> settlements = settlementRepository.findAll().stream()
+                .filter(s -> s.getEvent() != null && allowedEventIds.contains(s.getEvent().getId()))
+                .toList();
 
         BigDecimal totalApprovedSpend = BigDecimal.ZERO;
         BigDecimal totalPendingSpend = BigDecimal.ZERO;

@@ -21,6 +21,7 @@ import com.vcube.teamexpensemanager.entity.ApprovalStatus;
 import com.vcube.teamexpensemanager.entity.Event;
 import com.vcube.teamexpensemanager.entity.Expense;
 import com.vcube.teamexpensemanager.entity.ExpenseSplit;
+import com.vcube.teamexpensemanager.entity.Role;
 import com.vcube.teamexpensemanager.entity.SplitType;
 import com.vcube.teamexpensemanager.entity.User;
 import com.vcube.teamexpensemanager.exceptions.BadRequestException;
@@ -28,6 +29,8 @@ import com.vcube.teamexpensemanager.exceptions.ResourceNotFoundException;
 import com.vcube.teamexpensemanager.repository.EventRepository;
 import com.vcube.teamexpensemanager.repository.ExpenseRepository;
 import com.vcube.teamexpensemanager.repository.UserRepository;
+import com.vcube.teamexpensemanager.security.AccessControlService;
+import com.vcube.teamexpensemanager.service.AuditService;
 import com.vcube.teamexpensemanager.service.ExpenseService;
 
 @Service
@@ -44,6 +47,12 @@ public class ExpenseServiceImpl implements ExpenseService {
 
 	@Autowired
 	private UserRepository userRepository;
+
+	@Autowired(required = false)
+	private AccessControlService accessControlService;
+
+	@Autowired(required = false)
+	private AuditService auditService;
 
 	@Override
 	public Expense createExpense(ExpenseRequest request) {
@@ -69,13 +78,29 @@ public class ExpenseServiceImpl implements ExpenseService {
 
 		applySplits(expense, event, paidByUser, splitType, request.splits());
 
-		return expenseRepository.save(expense);
+		Expense saved = expenseRepository.save(expense);
+		if (auditService != null) {
+			auditService.record(event.getId(), "EXPENSE", saved.getId(), "CREATED",
+					"Recorded '" + saved.getDescription() + "' (₹" + saved.getAmount() + ", " + saved.getSplitType() + ")");
+		}
+		return saved;
 	}
 
 	@Override
 	@Transactional(readOnly = true)
 	public List<Expense> getAllExpenses() {
-		return expenseRepository.findAll();
+		List<Expense> all = expenseRepository.findAll();
+		Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+		if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getPrincipal()) || accessControlService == null) {
+			return all;
+		}
+		User user = userRepository.findByEmail(auth.getName()).orElse(null);
+		if (user == null || user.getRole() == Role.ADMIN) {
+			return all;
+		}
+		return all.stream()
+				.filter(exp -> exp.getEvent() != null && accessControlService.isEventParticipantOrCreator(exp.getEvent(), user))
+				.toList();
 	}
 
 	@Override
@@ -113,7 +138,12 @@ public class ExpenseServiceImpl implements ExpenseService {
 		expense.clearSplits();
 		applySplits(expense, event, paidByUser, splitType, request.splits());
 
-		return expenseRepository.save(expense);
+		Expense saved = expenseRepository.save(expense);
+		if (auditService != null) {
+			auditService.record(event.getId(), "EXPENSE", saved.getId(), "UPDATED",
+					"Updated expense '" + saved.getDescription() + "' (₹" + saved.getAmount() + ")");
+		}
+		return saved;
 	}
 
 	@Override
@@ -138,13 +168,25 @@ public class ExpenseServiceImpl implements ExpenseService {
 			expense.setApprovedAt(null);
 		}
 
-		return expenseRepository.save(expense);
+		Expense saved = expenseRepository.save(expense);
+		if (auditService != null && saved.getEvent() != null) {
+			String reasonSuffix = saved.getRejectionReason() != null ? " — " + saved.getRejectionReason() : "";
+			auditService.record(saved.getEvent().getId(), "EXPENSE", saved.getId(), request.status().name(),
+					"Marked '" + saved.getDescription() + "' as " + request.status().name() + reasonSuffix);
+		}
+		return saved;
 	}
 
 	@Override
 	public void deleteExpense(Long id) {
 		Expense expense = getExpenseById(id);
+		Long eventId = expense.getEvent() != null ? expense.getEvent().getId() : null;
+		String desc = expense.getDescription();
 		expenseRepository.delete(expense);
+		if (auditService != null) {
+			auditService.record(eventId, "EXPENSE", id, "DELETED",
+					"Deleted expense '" + desc + "'");
+		}
 	}
 
 	private void applyExpenseMetadata(Expense expense, ExpenseRequest request, Event event, User paidByUser) {

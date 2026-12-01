@@ -6,4 +6,10 @@ export const reportService = {
     const response = await api.get('/api/v1/reports/summary');
     return response.data;
   },
+
+  // GET /api/v1/audit-logs
+  getAuditLogs: async () => {
+    const response = await api.get('/api/v1/audit-logs');
+    return response.data;
+  },
 };

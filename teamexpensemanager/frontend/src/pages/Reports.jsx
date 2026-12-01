@@ -37,6 +37,7 @@ export default function Reports() {
   const [events, setEvents] = useState([]);
   const [users, setUsers] = useState([]);
   const [orgSummary, setOrgSummary] = useState(null);
+  const [auditLogs, setAuditLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [timeFilter, setTimeFilter] = useState('all');
@@ -49,16 +50,18 @@ export default function Reports() {
     try {
       setLoading(true);
       setError(null);
-      const [expensesData, eventsData, usersData, summaryData] = await Promise.all([
+      const [expensesData, eventsData, usersData, summaryData, auditData] = await Promise.all([
         expenseService.getAllExpenses(),
         eventService.getAllEvents(),
         userService.getAllUsers(),
         reportService.getOrganizationSummary().catch(() => null),
+        reportService.getAuditLogs().catch(() => []),
       ]);
       setExpenses(expensesData || []);
       setEvents(eventsData || []);
       setUsers(usersData || []);
       setOrgSummary(summaryData);
+      setAuditLogs(auditData || []);
     } catch (err) {
       setError(err.message || 'Failed to load report data');
     } finally {
@@ -480,6 +483,52 @@ export default function Reports() {
           ) : (
             <div className="empty-state">
               <p className="empty-desc">No payer records found.</p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Organization Audit Trail */}
+      <div className="card" style={{ marginTop: '24px' }}>
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">Recent Audit & Compliance Log</h3>
+            <p className="card-subtitle">Chronological record of financial actions across accessible events</p>
+          </div>
+        </div>
+        <div className="card-body" style={{ padding: 0 }}>
+          {auditLogs.length > 0 ? (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="custom-table">
+                <thead>
+                  <tr>
+                    <th>Type & Action</th>
+                    <th>Summary</th>
+                    <th>Actor</th>
+                    <th>Timestamp</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {auditLogs.slice(0, 20).map((log) => (
+                    <tr key={log.id}>
+                      <td>
+                        <span className="badge badge-primary">{log.entityType} • {log.action}</span>
+                      </td>
+                      <td style={{ fontSize: '13px', fontWeight: 500 }}>{log.summary}</td>
+                      <td style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                        <strong>{log.actorName || log.actorEmail}</strong>
+                      </td>
+                      <td style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                        {log.createdAt ? new Date(log.createdAt).toLocaleString() : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="empty-state">
+              <p className="empty-desc">No audit log entries recorded yet.</p>
             </div>
           )}
         </div>

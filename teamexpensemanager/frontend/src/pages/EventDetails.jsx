@@ -25,7 +25,8 @@ import {
   ShieldCheck,
   ThumbsUp,
   ThumbsDown,
-  Copy
+  Copy,
+  Activity
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { eventService } from '../services/eventService';
@@ -56,6 +57,8 @@ export default function EventDetails() {
   const [settlementsHistory, setSettlementsHistory] = useState([]);
   const [budgetSummary, setBudgetSummary] = useState(null);
   const [invitations, setInvitations] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [showBusinessOptions, setShowBusinessOptions] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const [activeTab, setActiveTab] = useState('expenses');
@@ -139,7 +142,7 @@ export default function EventDetails() {
   const loadEventDetails = async () => {
     try {
       setLoading(true);
-      const [eventData, expensesData, usersData, balancesData, suggestedData, historyData, budgetData, inviteData] = await Promise.all([
+      const [eventData, expensesData, usersData, balancesData, suggestedData, historyData, budgetData, inviteData, logsData] = await Promise.all([
         eventService.getEventById(eventId),
         expenseService.getExpensesByEvent(eventId),
         userService.getAllUsers(),
@@ -148,8 +151,10 @@ export default function EventDetails() {
         eventService.getEventSettlements(eventId).catch(() => []),
         eventService.getBudgetSummary(eventId).catch(() => null),
         eventService.getEventInvitations(eventId).catch(() => []),
+        eventService.getEventAuditLogs(eventId).catch(() => []),
       ]);
       setEvent(eventData);
+      setShowBusinessOptions(['TEAM_PROJECT', 'OFFSITE', 'DEPARTMENT'].includes(eventData?.eventType || 'TEAM_PROJECT'));
       setExpenses(expensesData || []);
       setAllUsers(usersData || []);
       setBalances(balancesData || []);
@@ -157,6 +162,7 @@ export default function EventDetails() {
       setSettlementsHistory(historyData || []);
       setBudgetSummary(budgetData);
       setInvitations(inviteData || []);
+      setAuditLogs(logsData || []);
     } catch (err) {
       setFeedback({ type: 'danger', message: err.message || 'Failed to fetch event details.' });
     } finally {
@@ -663,6 +669,7 @@ export default function EventDetails() {
           { key: 'settle', icon: ArrowRightLeft, label: `Debt Simplification (${suggestedSettlements.length})` },
           { key: 'settlements', icon: History, label: `Settlements History (${settlementsHistory.length})` },
           { key: 'members', icon: UsersIcon, label: `Members & Invites (${memberCount})` },
+          { key: 'audit', icon: Activity, label: `Audit Trail (${auditLogs.length})` },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.key;
@@ -1246,6 +1253,56 @@ export default function EventDetails() {
         </div>
       )}
 
+      {/* TAB 6: Event Activity & Audit Trail */}
+      {activeTab === 'audit' && (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">Immutable Event Audit Trail</h3>
+              <p className="card-subtitle">Chronological log of expenses, approvals, member updates, and settlements</p>
+            </div>
+          </div>
+          <div className="card-body" style={{ padding: 0 }}>
+            {auditLogs.length > 0 ? (
+              <div style={{ overflowX: 'auto' }}>
+                <table className="custom-table">
+                  <thead>
+                    <tr>
+                      <th>Action</th>
+                      <th>Summary</th>
+                      <th>Performed By</th>
+                      <th>Timestamp</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {auditLogs.map((log) => (
+                      <tr key={log.id}>
+                        <td>
+                          <span className="badge badge-primary">{log.entityType} • {log.action}</span>
+                        </td>
+                        <td style={{ fontSize: '13px', fontWeight: 500 }}>{log.summary}</td>
+                        <td style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                          <strong>{log.actorName || log.actorEmail}</strong>
+                        </td>
+                        <td style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                          {log.createdAt ? new Date(log.createdAt).toLocaleString() : '-'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="empty-state">
+                <Activity size={32} color="var(--text-muted)" style={{ marginBottom: '8px' }} />
+                <h4 className="empty-title">No recorded audit activity yet</h4>
+                <p className="empty-desc">Actions performed on this event will automatically appear here.</p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Edit Event & Budget Modal */}
       <Modal
         isOpen={isEditEventOpen}
@@ -1528,58 +1585,10 @@ export default function EventDetails() {
             </div>
           </div>
 
-          {/* Business / GST / Approval Metadata */}
+          {/* Context-Aware Business / GST / Approval Metadata */}
           <div style={{ padding: '12px', backgroundColor: '#F8FAFC', borderRadius: '8px', border: '1px solid var(--border-color)', marginBottom: '12px' }}>
-            <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '10px', textTransform: 'uppercase' }}>
-              Invoice, Tax (GSTIN) & Approval Options (Optional)
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px', marginBottom: '10px' }}>
-              <input
-                type="text"
-                className="form-control"
-                placeholder="Vendor Name"
-                value={newExpense.vendorName}
-                onChange={(e) => setNewExpense({ ...newExpense, vendorName: e.target.value })}
-                style={{ fontSize: '12px', padding: '7px 10px' }}
-              />
-              <input
-                type="text"
-                className="form-control"
-                placeholder="GSTIN (15-char)"
-                value={newExpense.gstin}
-                onChange={(e) => setNewExpense({ ...newExpense, gstin: e.target.value.toUpperCase() })}
-                style={{ fontSize: '12px', padding: '7px 10px' }}
-              />
-              <input
-                type="text"
-                className="form-control"
-                placeholder="Invoice #"
-                value={newExpense.invoiceNumber}
-                onChange={(e) => setNewExpense({ ...newExpense, invoiceNumber: e.target.value })}
-                style={{ fontSize: '12px', padding: '7px 10px' }}
-              />
-            </div>
-
-            <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', alignItems: 'center', fontSize: '12px' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={newExpense.isReimbursable}
-                  onChange={(e) => setNewExpense({ ...newExpense, isReimbursable: e.target.checked })}
-                />
-                <span>Reimbursable Claim</span>
-              </label>
-
-              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={newExpense.requireApproval}
-                  onChange={(e) => setNewExpense({ ...newExpense, requireApproval: e.target.checked })}
-                />
-                <span>Submit for Manager Approval</span>
-              </label>
-
-              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', color: 'var(--primary)', fontWeight: 600 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', color: 'var(--primary)', fontWeight: 600, fontSize: '12px' }}>
                 <Paperclip size={13} />
                 <span>{receiptFile ? receiptFile.name : 'Attach Receipt (PNG/JPG/PDF)'}</span>
                 <input
@@ -1589,7 +1598,66 @@ export default function EventDetails() {
                   style={{ display: 'none' }}
                 />
               </label>
+
+              <button
+                type="button"
+                onClick={() => setShowBusinessOptions(!showBusinessOptions)}
+                style={{ fontSize: '12px', fontWeight: 600, color: 'var(--primary)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
+              >
+                {showBusinessOptions ? 'Hide Tax / Approval Options' : '+ Add GSTIN / Vendor / Approval'}
+              </button>
             </div>
+
+            {showBusinessOptions && (
+              <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid var(--border-color)' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px', marginBottom: '10px' }}>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="Vendor Name"
+                    value={newExpense.vendorName}
+                    onChange={(e) => setNewExpense({ ...newExpense, vendorName: e.target.value })}
+                    style={{ fontSize: '12px', padding: '7px 10px' }}
+                  />
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="GSTIN (15-char)"
+                    value={newExpense.gstin}
+                    onChange={(e) => setNewExpense({ ...newExpense, gstin: e.target.value.toUpperCase() })}
+                    style={{ fontSize: '12px', padding: '7px 10px' }}
+                  />
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="Invoice #"
+                    value={newExpense.invoiceNumber}
+                    onChange={(e) => setNewExpense({ ...newExpense, invoiceNumber: e.target.value })}
+                    style={{ fontSize: '12px', padding: '7px 10px' }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', alignItems: 'center', fontSize: '12px' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={newExpense.isReimbursable}
+                      onChange={(e) => setNewExpense({ ...newExpense, isReimbursable: e.target.checked })}
+                    />
+                    <span>Reimbursable Claim</span>
+                  </label>
+
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={newExpense.requireApproval}
+                      onChange={(e) => setNewExpense({ ...newExpense, requireApproval: e.target.checked })}
+                    />
+                    <span>Submit for Manager Approval</span>
+                  </label>
+                </div>
+              </div>
+            )}
           </div>
 
           <SplitCalculator

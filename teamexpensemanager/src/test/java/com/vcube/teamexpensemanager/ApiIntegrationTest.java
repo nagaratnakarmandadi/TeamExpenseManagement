@@ -293,5 +293,65 @@ class ApiIntegrationTest {
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("COMPLETED"));
+
+        // 12. Audit Trail verification
+        mockMvc.perform(get("/api/v1/events/" + eventId + "/audit-logs")
+                        .header("Authorization", "Bearer " + memberToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(org.hamcrest.Matchers.greaterThanOrEqualTo(5)));
+
+        mockMvc.perform(get("/api/v1/audit-logs")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk());
+
+        // 13. Per-Event Access Control (IDOR Protection): Outsider MEMBER cannot read or write this event
+        MvcResult outsiderReg = mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Outsider","email":"outsider_ci@team.io","password":"password123","role":"MEMBER"}
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String outsiderToken = JsonPath.read(outsiderReg.getResponse().getContentAsString(), "$.token");
+
+        mockMvc.perform(get("/api/v1/events/" + eventId)
+                        .header("Authorization", "Bearer " + outsiderToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/events/" + eventId + "/balances")
+                        .header("Authorization", "Bearer " + outsiderToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/expenses/" + expenseId)
+                        .header("Authorization", "Bearer " + outsiderToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/events/" + eventId + "/audit-logs")
+                        .header("Authorization", "Bearer " + outsiderToken))
+                .andExpect(status().isForbidden());
+
+        // 14. Self-service password change
+        mockMvc.perform(post("/api/auth/change-password")
+                        .header("Authorization", "Bearer " + outsiderToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"currentPassword":"wrongpass","newPassword":"newpassword123"}
+                                """))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/auth/change-password")
+                        .header("Authorization", "Bearer " + outsiderToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"currentPassword":"password123","newPassword":"newpassword123"}
+                                """))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"outsider_ci@team.io","password":"newpassword123"}
+                                """))
+                .andExpect(status().isOk());
     }
 }

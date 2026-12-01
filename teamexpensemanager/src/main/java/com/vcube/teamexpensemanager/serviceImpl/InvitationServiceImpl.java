@@ -20,6 +20,7 @@ import com.vcube.teamexpensemanager.exceptions.ResourceNotFoundException;
 import com.vcube.teamexpensemanager.repository.EventInvitationRepository;
 import com.vcube.teamexpensemanager.repository.EventRepository;
 import com.vcube.teamexpensemanager.repository.UserRepository;
+import com.vcube.teamexpensemanager.service.AuditService;
 import com.vcube.teamexpensemanager.service.EventService;
 import com.vcube.teamexpensemanager.service.InvitationService;
 
@@ -38,6 +39,9 @@ public class InvitationServiceImpl implements InvitationService {
 
     @Autowired
     private EventService eventService;
+
+    @Autowired(required = false)
+    private AuditService auditService;
 
     @Override
     public EventInvitation sendInvitation(Long eventId, InvitationRequest request) {
@@ -72,7 +76,12 @@ public class InvitationServiceImpl implements InvitationService {
         invitation.setMessage(request.message() != null ? request.message().trim() : null);
         invitation.setCreatedAt(LocalDateTime.now());
 
-        return invitationRepository.save(invitation);
+        EventInvitation saved = invitationRepository.save(invitation);
+        if (auditService != null) {
+            auditService.record(eventId, "INVITATION", saved.getId(), "INVITED",
+                    "Invited " + normalizedEmail + " to event");
+        }
+        return saved;
     }
 
     @Override
@@ -111,7 +120,12 @@ public class InvitationServiceImpl implements InvitationService {
 
         invitation.setStatus(InvitationStatus.ACCEPTED);
         invitation.setRespondedAt(LocalDateTime.now());
-        return invitationRepository.save(invitation);
+        EventInvitation saved = invitationRepository.save(invitation);
+        if (auditService != null) {
+            auditService.record(invitation.getEvent().getId(), "INVITATION", saved.getId(), "ACCEPTED",
+                    invitedUser.getName() + " accepted event invitation");
+        }
+        return saved;
     }
 
     @Override
@@ -125,6 +139,11 @@ public class InvitationServiceImpl implements InvitationService {
 
         invitation.setStatus(InvitationStatus.DECLINED);
         invitation.setRespondedAt(LocalDateTime.now());
-        return invitationRepository.save(invitation);
+        EventInvitation saved = invitationRepository.save(invitation);
+        if (auditService != null) {
+            auditService.record(invitation.getEvent().getId(), "INVITATION", saved.getId(), "DECLINED",
+                    invitation.getInvitedEmail() + " declined event invitation");
+        }
+        return saved;
     }
 }

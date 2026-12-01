@@ -25,6 +25,7 @@ import com.vcube.teamexpensemanager.exceptions.ResourceNotFoundException;
 import com.vcube.teamexpensemanager.repository.EventRepository;
 import com.vcube.teamexpensemanager.repository.SettlementRepository;
 import com.vcube.teamexpensemanager.repository.UserRepository;
+import com.vcube.teamexpensemanager.service.AuditService;
 import com.vcube.teamexpensemanager.service.BalanceService;
 import com.vcube.teamexpensemanager.service.SettlementService;
 
@@ -43,6 +44,9 @@ public class SettlementServiceImpl implements SettlementService {
 
     @Autowired
     private BalanceService balanceService;
+
+    @Autowired(required = false)
+    private AuditService auditService;
 
     @Override
     public Settlement recordSettlement(SettlementRequest request) {
@@ -69,7 +73,13 @@ public class SettlementServiceImpl implements SettlementService {
         settlement.setNotes(request.notes());
         settlement.setSettledAt(LocalDateTime.now());
 
-        return settlementRepository.save(settlement);
+        Settlement saved = settlementRepository.save(settlement);
+        if (auditService != null) {
+            auditService.record(event.getId(), "SETTLEMENT", saved.getId(), "SETTLED",
+                    payer.getName() + " settled ₹" + saved.getAmount() + " to " + payee.getName()
+                            + " via " + saved.getPaymentMethod());
+        }
+        return saved;
     }
 
     @Override

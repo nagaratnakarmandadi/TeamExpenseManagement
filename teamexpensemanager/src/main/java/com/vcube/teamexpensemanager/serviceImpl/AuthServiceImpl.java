@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.vcube.teamexpensemanager.dto.AuthResponse;
+import com.vcube.teamexpensemanager.dto.ChangePasswordRequest;
 import com.vcube.teamexpensemanager.dto.LoginRequest;
 import com.vcube.teamexpensemanager.dto.RegisterRequest;
 import com.vcube.teamexpensemanager.entity.Role;
@@ -113,5 +114,16 @@ public class AuthServiceImpl implements AuthService {
         String email = authentication.getName();
         return userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + email));
+    }
+
+    @Override
+    public void changePassword(ChangePasswordRequest request) {
+        User user = getAuthenticatedUser();
+        if (user.getPassword() != null && !user.getPassword().isBlank()
+                && !passwordEncoder.matches(request.currentPassword(), user.getPassword())) {
+            throw new BadRequestException("Current password is incorrect");
+        }
+        user.setPassword(passwordEncoder.encode(request.newPassword()));
+        userRepository.save(user);
     }
 }

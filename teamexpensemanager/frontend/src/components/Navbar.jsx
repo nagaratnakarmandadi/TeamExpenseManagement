@@ -1,18 +1,89 @@
-import React, { useState, useEffect } from 'react';
-import { Menu, Bell, Plus, ShieldCheck } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Menu, Bell, Plus, ShieldCheck, AlertTriangle, Mail, Clock, CheckCircle2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { authService } from '../services/authService';
+import { eventService } from '../services/eventService';
+import { expenseService } from '../services/expenseService';
+import { reportService } from '../services/reportService';
 
 export default function Navbar({ onMenuToggle, onOpenNewExpense }) {
   const navigate = useNavigate();
   const [currentUser, setCurrentUser] = useState(authService.getUser());
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState([]);
+  const dropdownRef = useRef(null);
 
   useEffect(() => {
     const user = authService.getUser();
     if (user) {
       setCurrentUser(user);
+      loadNotifications(user);
     }
   }, []);
+
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setNotificationsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  const loadNotifications = async (user) => {
+    try {
+      const [invites, summary, allExpenses] = await Promise.all([
+        eventService.getMyInvitations().catch(() => []),
+        reportService.getOrganizationSummary().catch(() => null),
+        user?.role === 'ADMIN' || user?.role === 'MANAGER'
+          ? expenseService.getAllExpenses().catch(() => [])
+          : Promise.resolve([]),
+      ]);
+
+      const items = [];
+
+      (invites || [])
+        .filter((inv) => inv.status === 'PENDING')
+        .forEach((inv) => {
+          items.push({
+            id: `inv-${inv.id}`,
+            type: 'invite',
+            title: `Invitation: ${inv.event?.eventName}`,
+            subtitle: `From ${inv.invitedBy?.name || 'team member'}`,
+            path: '/events',
+          });
+        });
+
+      (allExpenses || [])
+        .filter((exp) => exp.approvalStatus === 'PENDING')
+        .forEach((exp) => {
+          items.push({
+            id: `app-${exp.id}`,
+            type: 'approval',
+            title: `Approval Needed: ${exp.description}`,
+            subtitle: `₹${exp.amount} • ${exp.event?.eventName || 'Event'}`,
+            path: `/events/${exp.event?.id || ''}`,
+          });
+        });
+
+      (summary?.budgetSummaries || [])
+        .filter((b) => b.alertLevel === 'WARNING' || b.alertLevel === 'EXCEEDED')
+        .forEach((b) => {
+          items.push({
+            id: `bud-${b.eventId}`,
+            type: 'budget',
+            title: `${b.alertLevel === 'EXCEEDED' ? 'Budget Exceeded' : 'Budget Warning (80%+)'}: ${b.eventName}`,
+            subtitle: b.alertMessage,
+            path: `/events/${b.eventId}`,
+          });
+        });
+
+      setNotifications(items);
+    } catch {
+      // Ignore silent background notification errors
+    }
+  };
 
   const todayFormatted = new Intl.DateTimeFormat('en-US', {
     weekday: 'short',
@@ -98,32 +169,114 @@ export default function Navbar({ onMenuToggle, onOpenNewExpense }) {
           <span>Record Expense</span>
         </button>
 
-        {/* Notification Bell */}
-        <div style={{ position: 'relative' }}>
+        {/* Live Notification Bell */}
+        <div style={{ position: 'relative' }} ref={dropdownRef}>
           <button
             className="btn-icon"
             title="Notifications"
+            onClick={() => {
+              const next = !notificationsOpen;
+              setNotificationsOpen(next);
+              if (next && currentUser) loadNotifications(currentUser);
+            }}
             style={{ position: 'relative' }}
           >
             <Bell size={18} />
-            <span
+            {notifications.length > 0 && (
+              <span
+                style={{
+                  position: 'absolute',
+                  top: '-4px',
+                  right: '-4px',
+                  minWidth: '17px',
+                  height: '17px',
+                  padding: '0 4px',
+                  borderRadius: '999px',
+                  backgroundColor: '#DC2626',
+                  color: '#FFFFFF',
+                  fontSize: '10px',
+                  fontWeight: 700,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  border: '2px solid #FFFFFF',
+                }}
+              >
+                {notifications.length}
+              </span>
+            )}
+          </button>
+
+          {notificationsOpen && (
+            <div
               style={{
                 position: 'absolute',
-                top: '7px',
-                right: '7px',
-                width: '8px',
-                height: '8px',
-                borderRadius: '50%',
-                backgroundColor: 'var(--primary)',
-                border: '2px solid #FFFFFF',
+                top: '44px',
+                right: 0,
+                width: '320px',
+                backgroundColor: '#FFFFFF',
+                border: '1px solid var(--border-color)',
+                borderRadius: 'var(--radius-md)',
+                boxShadow: '0 10px 25px rgba(15, 23, 42, 0.12)',
+                zIndex: 100,
+                overflow: 'hidden',
               }}
-            />
-          </button>
+            >
+              <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-light)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: '13px', fontWeight: 700 }}>Notifications</span>
+                <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{notifications.length} active</span>
+              </div>
+
+              <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
+                {notifications.length === 0 ? (
+                  <div style={{ padding: '24px 16px', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '13px' }}>
+                    <CheckCircle2 size={22} color="#16A34A" style={{ marginBottom: '6px' }} />
+                    <div>You are all caught up!</div>
+                  </div>
+                ) : (
+                  notifications.map((n) => (
+                    <button
+                      key={n.id}
+                      onClick={() => {
+                        setNotificationsOpen(false);
+                        navigate(n.path);
+                      }}
+                      style={{
+                        width: '100%',
+                        textAlign: 'left',
+                        padding: '12px 16px',
+                        borderBottom: '1px solid var(--border-light)',
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: '10px',
+                        backgroundColor: '#FFFFFF',
+                      }}
+                    >
+                      <div style={{ marginTop: '2px', flexShrink: 0 }}>
+                        {n.type === 'budget' ? (
+                          <AlertTriangle size={16} color="#D97706" />
+                        ) : n.type === 'invite' ? (
+                          <Mail size={16} color="var(--primary)" />
+                        ) : (
+                          <Clock size={16} color="#0284C7" />
+                        )}
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>{n.title}</div>
+                        <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>{n.subtitle}</div>
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* User Pill with Role Indicator or Sign In */}
         {currentUser ? (
           <div
+            onClick={() => navigate('/settings')}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -132,7 +285,9 @@ export default function Navbar({ onMenuToggle, onOpenNewExpense }) {
               borderRadius: 'var(--radius-full)',
               border: '1px solid var(--border-color)',
               backgroundColor: '#F8FAFC',
+              cursor: 'pointer',
             }}
+            title="Profile & Settings"
           >
             <div
               style={{

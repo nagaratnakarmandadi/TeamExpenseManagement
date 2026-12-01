@@ -5,6 +5,7 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -27,16 +28,19 @@ public class SettlementController {
     private SettlementService settlementService;
 
     @PostMapping
+    @PreAuthorize("@accessControlService.canAccessEvent(#request.eventId())")
     public ResponseEntity<Settlement> recordSettlement(@Valid @RequestBody SettlementRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(settlementService.recordSettlement(request));
     }
 
     @GetMapping("/event/{eventId}")
+    @PreAuthorize("@accessControlService.canAccessEvent(#eventId)")
     public ResponseEntity<List<Settlement>> getSettlementsByEvent(@PathVariable Long eventId) {
         return ResponseEntity.ok(settlementService.getSettlementsByEvent(eventId));
     }
 
     @GetMapping("/event/{eventId}/suggested")
+    @PreAuthorize("@accessControlService.canAccessEvent(#eventId)")
     public ResponseEntity<List<SuggestedSettlementDTO>> getSuggestedSettlements(@PathVariable Long eventId) {
         return ResponseEntity.ok(settlementService.getSuggestedSettlements(eventId));
     }

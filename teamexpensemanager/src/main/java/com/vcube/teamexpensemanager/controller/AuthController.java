@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.vcube.teamexpensemanager.dto.AuthResponse;
+import com.vcube.teamexpensemanager.dto.ChangePasswordRequest;
 import com.vcube.teamexpensemanager.dto.LoginRequest;
 import com.vcube.teamexpensemanager.dto.RegisterRequest;
 import com.vcube.teamexpensemanager.service.AuthService;
@@ -45,6 +46,12 @@ public class AuthController {
     @GetMapping("/me")
     public ResponseEntity<AuthResponse> getCurrentUser() {
         return ResponseEntity.ok(authService.getCurrentUser());
+    }
+
+    @PostMapping("/change-password")
+    public ResponseEntity<Map<String, String>> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
+        authService.changePassword(request);
+        return ResponseEntity.ok(Map.of("message", "Password updated successfully"));
     }
 
     @GetMapping("/health")

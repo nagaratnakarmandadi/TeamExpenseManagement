@@ -6,10 +6,12 @@ import {
   ExternalLink,
   QrCode,
   Save,
-  User
+  User,
+  Key
 } from 'lucide-react';
 import api from '../services/api';
 import { userService } from '../services/userService';
+import { authService } from '../services/authService';
 
 export default function Settings() {
   const [backendStatus, setBackendStatus] = useState('checking');
@@ -26,6 +28,11 @@ export default function Settings() {
   });
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState(null);
+
+  // Change Password Form
+  const [pwdForm, setPwdForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+  const [savingPwd, setSavingPwd] = useState(false);
+  const [pwdFeedback, setPwdFeedback] = useState(null);
 
   useEffect(() => {
     checkConnection();
@@ -98,6 +105,30 @@ export default function Settings() {
       setProfileFeedback({ type: 'danger', message: err.message || 'Failed to update profile.' });
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  const handleChangePassword = async (e) => {
+    e.preventDefault();
+    if (!pwdForm.currentPassword || pwdForm.newPassword.length < 6) {
+      setPwdFeedback({ type: 'danger', message: 'Current password is required and new password must be at least 6 characters.' });
+      return;
+    }
+    if (pwdForm.newPassword !== pwdForm.confirmPassword) {
+      setPwdFeedback({ type: 'danger', message: 'New passwords do not match.' });
+      return;
+    }
+
+    try {
+      setSavingPwd(true);
+      setPwdFeedback(null);
+      await authService.changePassword(pwdForm.currentPassword, pwdForm.newPassword);
+      setPwdFeedback({ type: 'success', message: 'Password updated successfully.' });
+      setPwdForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+    } catch (err) {
+      setPwdFeedback({ type: 'danger', message: err.message || 'Failed to change password.' });
+    } finally {
+      setSavingPwd(false);
     }
   };
 
@@ -204,6 +235,68 @@ export default function Settings() {
         </div>
       </div>
 
+      {/* Change Password Card */}
+      <div className="card" style={{ marginBottom: '24px' }}>
+        <div className="card-header">
+          <div>
+            <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Key size={18} color="var(--primary)" />
+              <span>Account Security & Password</span>
+            </h3>
+            <p className="card-subtitle">Update your sign-in password securely using BCrypt verification</p>
+          </div>
+        </div>
+        <div className="card-body">
+          {pwdFeedback && (
+            <div className={`alert alert-${pwdFeedback.type}`} style={{ marginBottom: '16px' }}>
+              {pwdFeedback.type === 'danger' ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}
+              <div>{pwdFeedback.message}</div>
+            </div>
+          )}
+
+          <form onSubmit={handleChangePassword}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
+              <div className="form-group">
+                <label className="form-label">Current Password <span className="req">*</span></label>
+                <input
+                  type="password"
+                  className="form-control"
+                  value={pwdForm.currentPassword}
+                  onChange={(e) => setPwdForm({ ...pwdForm, currentPassword: e.target.value })}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">New Password (min 6 chars) <span className="req">*</span></label>
+                <input
+                  type="password"
+                  className="form-control"
+                  value={pwdForm.newPassword}
+                  onChange={(e) => setPwdForm({ ...pwdForm, newPassword: e.target.value })}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Confirm New Password <span className="req">*</span></label>
+                <input
+                  type="password"
+                  className="form-control"
+                  value={pwdForm.confirmPassword}
+                  onChange={(e) => setPwdForm({ ...pwdForm, confirmPassword: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '8px' }}>
+              <button type="submit" className="btn btn-secondary btn-sm" disabled={savingPwd} style={{ gap: '6px' }}>
+                <Key size={14} />
+                <span>{savingPwd ? 'Updating...' : 'Update Password'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '24px' }}>
         {/* Backend Connectivity Card */}
         <div className="card">
@@ -278,6 +371,7 @@ export default function Settings() {
                 ['Settlements Ledger', 'settlements71'],
                 ['Receipts Storage', 'expense_attachments71'],
                 ['Event Invitations', 'event_invitations71'],
+                ['Audit Trail', 'audit_logs71'],
               ].map(([label, table]) => (
                 <div key={label} style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-light)', paddingBottom: '10px', gap: '8px' }}>
                   <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{label}:</span>

@@ -63,6 +63,7 @@ export default function Expenses() {
     requireApproval: false,
   });
   const [receiptFile, setReceiptFile] = useState(null);
+  const [showBusinessOptions, setShowBusinessOptions] = useState(false);
   const [splitData, setSplitData] = useState({ splitType: 'EQUAL', splits: [], isValid: true, error: null });
   const [formErrors, setFormErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -123,16 +124,23 @@ export default function Expenses() {
     }).format(val || 0);
   };
 
+  const isCorporateEvent = (eventIdVal) => {
+    const ev = events.find((e) => String(e.id) === String(eventIdVal));
+    return ['TEAM_PROJECT', 'OFFSITE', 'DEPARTMENT'].includes(ev?.eventType || 'TEAM_PROJECT');
+  };
+
   const openAddModal = () => {
     setIsEditing(false);
     setEditingId(null);
     setReceiptFile(null);
+    const defaultEvId = events[0]?.id || '';
+    setShowBusinessOptions(isCorporateEvent(defaultEvId));
     setFormData({
       description: '',
       amount: '',
       category: 'Food',
       expenseDate: new Date().toISOString().split('T')[0],
-      eventId: events[0]?.id || '',
+      eventId: defaultEvId,
       userId: users[0]?.id || '',
       vendorName: '',
       gstin: '',
@@ -148,6 +156,9 @@ export default function Expenses() {
     setIsEditing(true);
     setEditingId(expense.id);
     setReceiptFile(null);
+    setShowBusinessOptions(
+      isCorporateEvent(expense.event?.id) || !!(expense.vendorName || expense.gstin || expense.invoiceNumber)
+    );
     setFormData({
       description: expense.description || '',
       amount: expense.amount || '',
@@ -623,7 +634,9 @@ export default function Expenses() {
                 className={`form-control ${formErrors.eventId ? 'error' : ''}`}
                 value={formData.eventId}
                 onChange={(e) => {
-                  setFormData({ ...formData, eventId: e.target.value });
+                  const nextEvId = e.target.value;
+                  setFormData({ ...formData, eventId: nextEvId });
+                  setShowBusinessOptions(isCorporateEvent(nextEvId));
                   if (formErrors.eventId) setFormErrors({ ...formErrors, eventId: null });
                 }}
               >
@@ -661,60 +674,10 @@ export default function Expenses() {
             {formErrors.expenseDate && <div className="form-error">{formErrors.expenseDate}</div>}
           </div>
 
-          {/* Tax / GSTIN / Approval & Receipt Section */}
+          {/* Context-Aware Tax / GSTIN / Approval & Receipt Section */}
           <div style={{ padding: '12px', backgroundColor: '#F8FAFC', borderRadius: '8px', border: '1px solid var(--border-color)', marginBottom: '12px' }}>
-            <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '10px', textTransform: 'uppercase' }}>
-              Invoice, Tax (GSTIN) & Approval Options (Optional)
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px', marginBottom: '10px' }}>
-              <input
-                type="text"
-                className="form-control"
-                placeholder="Vendor Name"
-                value={formData.vendorName}
-                onChange={(e) => setFormData({ ...formData, vendorName: e.target.value })}
-                style={{ fontSize: '12px', padding: '7px 10px' }}
-              />
-              <input
-                type="text"
-                className="form-control"
-                placeholder="GSTIN (15-char)"
-                value={formData.gstin}
-                onChange={(e) => setFormData({ ...formData, gstin: e.target.value.toUpperCase() })}
-                style={{ fontSize: '12px', padding: '7px 10px' }}
-              />
-              <input
-                type="text"
-                className="form-control"
-                placeholder="Invoice #"
-                value={formData.invoiceNumber}
-                onChange={(e) => setFormData({ ...formData, invoiceNumber: e.target.value })}
-                style={{ fontSize: '12px', padding: '7px 10px' }}
-              />
-            </div>
-
-            <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', alignItems: 'center', fontSize: '12px' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={formData.isReimbursable}
-                  onChange={(e) => setFormData({ ...formData, isReimbursable: e.target.checked })}
-                />
-                <span>Reimbursable</span>
-              </label>
-
-              {!isEditing && (
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={formData.requireApproval}
-                    onChange={(e) => setFormData({ ...formData, requireApproval: e.target.checked })}
-                  />
-                  <span>Submit for Manager Approval</span>
-                </label>
-              )}
-
-              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', color: 'var(--primary)', fontWeight: 600 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', color: 'var(--primary)', fontWeight: 600, fontSize: '12px' }}>
                 <Paperclip size={13} />
                 <span>{receiptFile ? receiptFile.name : 'Attach Receipt (PNG/JPG/PDF)'}</span>
                 <input
@@ -724,7 +687,68 @@ export default function Expenses() {
                   style={{ display: 'none' }}
                 />
               </label>
+
+              <button
+                type="button"
+                onClick={() => setShowBusinessOptions(!showBusinessOptions)}
+                style={{ fontSize: '12px', fontWeight: 600, color: 'var(--primary)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
+              >
+                {showBusinessOptions ? 'Hide Tax / Approval Options' : '+ Add GSTIN / Vendor / Approval'}
+              </button>
             </div>
+
+            {showBusinessOptions && (
+              <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid var(--border-color)' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px', marginBottom: '10px' }}>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="Vendor Name"
+                    value={formData.vendorName}
+                    onChange={(e) => setFormData({ ...formData, vendorName: e.target.value })}
+                    style={{ fontSize: '12px', padding: '7px 10px' }}
+                  />
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="GSTIN (15-char)"
+                    value={formData.gstin}
+                    onChange={(e) => setFormData({ ...formData, gstin: e.target.value.toUpperCase() })}
+                    style={{ fontSize: '12px', padding: '7px 10px' }}
+                  />
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="Invoice #"
+                    value={formData.invoiceNumber}
+                    onChange={(e) => setFormData({ ...formData, invoiceNumber: e.target.value })}
+                    style={{ fontSize: '12px', padding: '7px 10px' }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', alignItems: 'center', fontSize: '12px' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={formData.isReimbursable}
+                      onChange={(e) => setFormData({ ...formData, isReimbursable: e.target.checked })}
+                    />
+                    <span>Reimbursable</span>
+                  </label>
+
+                  {!isEditing && (
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={formData.requireApproval}
+                        onChange={(e) => setFormData({ ...formData, requireApproval: e.target.checked })}
+                      />
+                      <span>Submit for Manager Approval</span>
+                    </label>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {formData.eventId && (

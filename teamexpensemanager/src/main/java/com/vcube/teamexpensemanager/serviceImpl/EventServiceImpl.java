@@ -17,12 +17,15 @@ import com.vcube.teamexpensemanager.entity.Event;
 import com.vcube.teamexpensemanager.entity.EventStatus;
 import com.vcube.teamexpensemanager.entity.EventType;
 import com.vcube.teamexpensemanager.entity.Expense;
+import com.vcube.teamexpensemanager.entity.Role;
 import com.vcube.teamexpensemanager.entity.User;
 import com.vcube.teamexpensemanager.exceptions.BadRequestException;
 import com.vcube.teamexpensemanager.exceptions.ResourceNotFoundException;
 import com.vcube.teamexpensemanager.repository.EventRepository;
 import com.vcube.teamexpensemanager.repository.ExpenseRepository;
 import com.vcube.teamexpensemanager.repository.UserRepository;
+import com.vcube.teamexpensemanager.security.AccessControlService;
+import com.vcube.teamexpensemanager.service.AuditService;
 import com.vcube.teamexpensemanager.service.EventService;
 
 @Service
@@ -38,6 +41,12 @@ public class EventServiceImpl implements EventService {
 	@Autowired
 	private ExpenseRepository expenseRepo;
 
+	@Autowired(required = false)
+	private AccessControlService accessControlService;
+
+	@Autowired(required = false)
+	private AuditService auditService;
+
 	@Override
 	public Event createEvent(EventRequest request) {
 		validateDates(request);
@@ -45,18 +54,44 @@ public class EventServiceImpl implements EventService {
 		Event event = new Event();
 		applyEventFields(event, request, true);
 
+		User creator = null;
 		Authentication auth = SecurityContextHolder.getContext().getAuthentication();
 		if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())) {
-			userRepo.findByEmail(auth.getName()).ifPresent(event::setCreatedBy);
+			creator = userRepo.findByEmail(auth.getName()).orElse(null);
+			if (creator != null) {
+				event.setCreatedBy(creator);
+			}
 		}
 
-		return eventRepo.save(event);
+		Event saved = eventRepo.save(event);
+		if (creator != null) {
+			saved.getMembers().add(creator);
+			creator.getEvents().add(saved);
+			userRepo.save(creator);
+		}
+
+		if (auditService != null) {
+			auditService.record(saved.getId(), "EVENT", saved.getId(), "CREATED",
+					"Created event '" + saved.getEventName() + "' (" + saved.getEventType() + ")");
+		}
+		return saved;
 	}
 
 	@Override
 	@Transactional(readOnly = true)
 	public List<Event> getAllEvents() {
-		return eventRepo.findAll();
+		List<Event> all = eventRepo.findAll();
+		Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+		if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getPrincipal()) || accessControlService == null) {
+			return all;
+		}
+		User user = userRepo.findByEmail(auth.getName()).orElse(null);
+		if (user == null || user.getRole() == Role.ADMIN) {
+			return all;
+		}
+		return all.stream()
+				.filter(ev -> accessControlService.isEventParticipantOrCreator(ev, user))
+				.toList();
 	}
 
 	@Override
@@ -71,7 +106,12 @@ public class EventServiceImpl implements EventService {
 		validateDates(request);
 		Event event = getEventById(id);
 		applyEventFields(event, request, false);
-		return eventRepo.save(event);
+		Event saved = eventRepo.save(event);
+		if (auditService != null) {
+			auditService.record(saved.getId(), "EVENT", saved.getId(), "UPDATED",
+					"Updated event '" + saved.getEventName() + "' details/budget");
+		}
+		return saved;
 	}
 
 	@Override
@@ -80,8 +120,14 @@ public class EventServiceImpl implements EventService {
 			throw new BadRequestException("Event status is required");
 		}
 		Event event = getEventById(id);
+		EventStatus oldStatus = event.getStatus();
 		event.setStatus(status);
-		return eventRepo.save(event);
+		Event saved = eventRepo.save(event);
+		if (auditService != null) {
+			auditService.record(saved.getId(), "EVENT", saved.getId(), "STATUS_CHANGED",
+					"Changed event status from " + oldStatus + " to " + status);
+		}
+		return saved;
 	}
 
 	@Override
@@ -150,7 +196,13 @@ public class EventServiceImpl implements EventService {
 		event.getMembers().add(user);
 		user.getEvents().add(event);
 		userRepo.save(user);
-		return eventRepo.save(event);
+		Event saved = eventRepo.save(event);
+
+		if (auditService != null) {
+			auditService.record(eventId, "MEMBER", userId, "MEMBER_ADDED",
+					"Added " + user.getName() + " (" + user.getEmail() + ") to event");
+		}
+		return saved;
 	}
 
 	@Override
@@ -162,7 +214,13 @@ public class EventServiceImpl implements EventService {
 		event.getMembers().remove(user);
 		user.getEvents().remove(event);
 		userRepo.save(user);
-		return eventRepo.save(event);
+		Event saved = eventRepo.save(event);
+
+		if (auditService != null) {
+			auditService.record(eventId, "MEMBER", userId, "MEMBER_REMOVED",
+					"Removed " + user.getName() + " from event");
+		}
+		return saved;
 	}
 
 	private void validateDates(EventRequest request) {
