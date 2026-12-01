@@ -21,8 +21,8 @@ public class JwtTokenProvider {
     @Value("${app.jwt.secret:TeamExpenseManagerSuperSecretKeyForJwtSigningMustBeAtLeast256BitsLong2026!}")
     private String jwtSecret;
 
-    // Default expiration: 7 days in milliseconds
-    @Value("${app.jwt.expiration-ms:604800000}")
+    // Default access token expiration: 15 minutes in milliseconds (paired with rotating refresh tokens)
+    @Value("${app.jwt.expiration-ms:900000}")
     private long jwtExpirationMs;
 
     private SecretKey getSigningKey() {
@@ -31,6 +31,10 @@ public class JwtTokenProvider {
     }
 
     public String generateToken(Long userId, String email, Role role) {
+        return generateToken(userId, email, role, 0);
+    }
+
+    public String generateToken(Long userId, String email, Role role, int tokenVersion) {
         Date now = new Date();
         Date expiryDate = new Date(now.getTime() + jwtExpirationMs);
 
@@ -38,6 +42,7 @@ public class JwtTokenProvider {
                 .subject(email)
                 .claim("userId", userId)
                 .claim("role", role != null ? role.name() : Role.MEMBER.name())
+                .claim("tokenVersion", tokenVersion)
                 .issuedAt(now)
                 .expiration(expiryDate)
                 .signWith(getSigningKey())
@@ -45,20 +50,28 @@ public class JwtTokenProvider {
     }
 
     public String getEmailFromToken(String token) {
-        Claims claims = Jwts.parser()
+        return parseClaims(token).getSubject();
+    }
+
+    public Integer getTokenVersionFromToken(String token) {
+        Object rawVersion = parseClaims(token).get("tokenVersion");
+        if (rawVersion instanceof Number num) {
+            return num.intValue();
+        }
+        return null;
+    }
+
+    private Claims parseClaims(String token) {
+        return Jwts.parser()
                 .verifyWith(getSigningKey())
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
-        return claims.getSubject();
     }
 
     public boolean validateToken(String token) {
         try {
-            Jwts.parser()
-                    .verifyWith(getSigningKey())
-                    .build()
-                    .parseSignedClaims(token);
+            parseClaims(token);
             return true;
         } catch (JwtException | IllegalArgumentException e) {
             return false;

@@ -58,6 +58,9 @@ public class User {
 	@Column(name = "phone", length = 30)
 	private String phone;
 
+	@Column(name = "token_version", nullable = false)
+	private int tokenVersion = 0;
+
 	@ManyToOne
 	@JoinColumn(name = "organization_id")
 	private Organization organization;

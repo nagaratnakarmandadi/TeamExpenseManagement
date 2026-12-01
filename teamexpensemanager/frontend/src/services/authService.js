@@ -6,6 +6,9 @@ export const authService = {
     const response = await api.post('/api/auth/login', { email, password });
     if (response.data?.token) {
       localStorage.setItem('auth_token', response.data.token);
+      if (response.data.refreshToken) {
+        localStorage.setItem('auth_refresh_token', response.data.refreshToken);
+      }
       localStorage.setItem('auth_user', JSON.stringify(response.data));
     }
     return response.data;
@@ -16,6 +19,9 @@ export const authService = {
     const response = await api.post('/api/auth/register', userData);
     if (response.data?.token) {
       localStorage.setItem('auth_token', response.data.token);
+      if (response.data.refreshToken) {
+        localStorage.setItem('auth_refresh_token', response.data.refreshToken);
+      }
       localStorage.setItem('auth_user', JSON.stringify(response.data));
     }
     return response.data;
@@ -28,8 +34,24 @@ export const authService = {
   },
 
   // POST /api/auth/logout
-  logout: () => {
+  logout: async (allDevices = false) => {
+    const refreshToken = localStorage.getItem('auth_refresh_token');
+    try {
+      await api.post('/api/auth/logout', { refreshToken, allDevices });
+    } catch {
+      // Clear local session regardless of network errors
+    }
     localStorage.removeItem('auth_token');
+    localStorage.removeItem('auth_refresh_token');
+    localStorage.removeItem('auth_user');
+    window.location.href = '/login';
+  },
+
+  // POST /api/auth/logout-all
+  logoutAll: async () => {
+    await api.post('/api/auth/logout-all');
+    localStorage.removeItem('auth_token');
+    localStorage.removeItem('auth_refresh_token');
     localStorage.removeItem('auth_user');
     window.location.href = '/login';
   },

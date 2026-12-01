@@ -48,6 +48,6 @@ ENV APP_UPLOAD_DIR=/app/uploads/receipts
 ENV JAVA_OPTS="-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0"
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
-  CMD wget -qO- http://localhost:9191/api/auth/health || exit 1
+  CMD wget -qO- http://localhost:9191/actuator/health || exit 1
 
 ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar /app/app.jar"]

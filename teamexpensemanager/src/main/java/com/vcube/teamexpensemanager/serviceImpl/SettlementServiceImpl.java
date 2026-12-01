@@ -27,6 +27,7 @@ import com.vcube.teamexpensemanager.repository.SettlementRepository;
 import com.vcube.teamexpensemanager.repository.UserRepository;
 import com.vcube.teamexpensemanager.service.AuditService;
 import com.vcube.teamexpensemanager.service.BalanceService;
+import com.vcube.teamexpensemanager.service.NotificationEmailService;
 import com.vcube.teamexpensemanager.service.SettlementService;
 
 @Service
@@ -47,6 +48,9 @@ public class SettlementServiceImpl implements SettlementService {
 
     @Autowired(required = false)
     private AuditService auditService;
+
+    @Autowired(required = false)
+    private NotificationEmailService notificationEmailService;
 
     @Override
     public Settlement recordSettlement(SettlementRequest request) {
@@ -169,6 +173,31 @@ public class SettlementServiceImpl implements SettlementService {
         }
 
         return suggestions;
+    }
+
+    @Override
+    public int sendSettlementReminders(Long eventId) {
+        Event event = eventRepository.findById(eventId)
+                .orElseThrow(() -> new ResourceNotFoundException("Event with ID " + eventId + " not found"));
+
+        List<SuggestedSettlementDTO> suggestions = getSuggestedSettlements(eventId);
+        int sentCount = 0;
+        for (SuggestedSettlementDTO suggestion : suggestions) {
+            User payer = userRepository.findById(suggestion.payerId()).orElse(null);
+            User payee = userRepository.findById(suggestion.payeeId()).orElse(null);
+            if (payer != null && payee != null) {
+                if (notificationEmailService != null) {
+                    notificationEmailService.sendSettlementReminderEmail(
+                            event, payer, payee, suggestion.amount(), suggestion.payeeUpiId());
+                }
+                sentCount++;
+            }
+        }
+        if (auditService != null && sentCount > 0) {
+            auditService.record(eventId, "SETTLEMENT", eventId, "REMINDERS_SENT",
+                    "Dispatched " + sentCount + " settlement reminder(s)");
+        }
+        return sentCount;
     }
 
     private String buildUpiDeepLink(String upiId, String payeeName, BigDecimal amount, String eventName) {

@@ -11,5 +11,6 @@ public record AuthResponse(
     Role role,
     Long organizationId,
     String organizationName,
-    String organizationInviteCode
+    String organizationInviteCode,
+    String refreshToken
 ) {}

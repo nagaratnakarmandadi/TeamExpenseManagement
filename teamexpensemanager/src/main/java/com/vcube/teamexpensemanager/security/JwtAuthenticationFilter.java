@@ -36,11 +36,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 String email = tokenProvider.getEmailFromToken(jwt);
                 UserDetails userDetails = userDetailsService.loadUserByUsername(email);
 
-                UsernamePasswordAuthenticationToken authentication =
-                        new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
-                authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                Integer claimVersion = tokenProvider.getTokenVersionFromToken(jwt);
+                boolean versionMatches = true;
+                if (userDetails instanceof CustomUserDetails customUserDetails && claimVersion != null) {
+                    versionMatches = claimVersion.intValue() == customUserDetails.getTokenVersion();
+                }
 
-                SecurityContextHolder.getContext().setAuthentication(authentication);
+                if (versionMatches) {
+                    UsernamePasswordAuthenticationToken authentication =
+                            new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
+                    authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+
+                    SecurityContextHolder.getContext().setAuthentication(authentication);
+                }
             }
         } catch (Exception ex) {
             logger.error("Could not set user authentication in security context", ex);

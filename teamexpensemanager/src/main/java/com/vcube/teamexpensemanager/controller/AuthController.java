@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.vcube.teamexpensemanager.dto.AuthResponse;
 import com.vcube.teamexpensemanager.dto.ChangePasswordRequest;
 import com.vcube.teamexpensemanager.dto.LoginRequest;
+import com.vcube.teamexpensemanager.dto.RefreshTokenRequest;
 import com.vcube.teamexpensemanager.dto.RegisterRequest;
 import com.vcube.teamexpensemanager.service.AuthService;
 
@@ -38,9 +39,22 @@ public class AuthController {
         return ResponseEntity.ok(response);
     }
 
+    @PostMapping("/refresh")
+    public ResponseEntity<AuthResponse> refresh(@RequestBody RefreshTokenRequest request) {
+        String token = request != null ? request.refreshToken() : null;
+        return ResponseEntity.ok(authService.refreshToken(token));
+    }
+
     @PostMapping("/logout")
-    public ResponseEntity<Map<String, String>> logout() {
+    public ResponseEntity<Map<String, String>> logout(@RequestBody(required = false) RefreshTokenRequest request) {
+        authService.logout(request);
         return ResponseEntity.ok(Map.of("message", "Logged out successfully"));
+    }
+
+    @PostMapping("/logout-all")
+    public ResponseEntity<Map<String, String>> logoutAll() {
+        authService.logoutAll();
+        return ResponseEntity.ok(Map.of("message", "All active sessions revoked"));
     }
 
     @GetMapping("/me")
@@ -51,7 +65,7 @@ public class AuthController {
     @PostMapping("/change-password")
     public ResponseEntity<Map<String, String>> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
         authService.changePassword(request);
-        return ResponseEntity.ok(Map.of("message", "Password updated successfully"));
+        return ResponseEntity.ok(Map.of("message", "Password updated and active tokens revoked"));
     }
 
     @GetMapping("/health")

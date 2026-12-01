@@ -1,10 +1,17 @@
 package com.vcube.teamexpensemanager.serviceImpl;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -15,13 +22,16 @@ import org.springframework.transaction.annotation.Transactional;
 import com.vcube.teamexpensemanager.dto.AuthResponse;
 import com.vcube.teamexpensemanager.dto.ChangePasswordRequest;
 import com.vcube.teamexpensemanager.dto.LoginRequest;
+import com.vcube.teamexpensemanager.dto.RefreshTokenRequest;
 import com.vcube.teamexpensemanager.dto.RegisterRequest;
 import com.vcube.teamexpensemanager.entity.Organization;
+import com.vcube.teamexpensemanager.entity.RefreshToken;
 import com.vcube.teamexpensemanager.entity.Role;
 import com.vcube.teamexpensemanager.entity.User;
 import com.vcube.teamexpensemanager.exceptions.BadRequestException;
 import com.vcube.teamexpensemanager.exceptions.ResourceNotFoundException;
 import com.vcube.teamexpensemanager.repository.OrganizationRepository;
+import com.vcube.teamexpensemanager.repository.RefreshTokenRepository;
 import com.vcube.teamexpensemanager.repository.UserRepository;
 import com.vcube.teamexpensemanager.security.JwtTokenProvider;
 import com.vcube.teamexpensemanager.service.AuthService;
@@ -30,6 +40,8 @@ import com.vcube.teamexpensemanager.service.AuthService;
 @Transactional
 public class AuthServiceImpl implements AuthService {
 
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
     @Autowired
     private UserRepository userRepository;
 
@@ -37,10 +49,16 @@ public class AuthServiceImpl implements AuthService {
     private OrganizationRepository organizationRepository;
 
     @Autowired
+    private RefreshTokenRepository refreshTokenRepository;
+
+    @Autowired
     private PasswordEncoder passwordEncoder;
 
     @Autowired
     private JwtTokenProvider tokenProvider;
+
+    @Value("${app.jwt.refresh-expiration-ms:604800000}")
+    private long refreshExpirationMs = 604_800_000L;
 
     @Override
     public AuthResponse register(RegisterRequest request) {
@@ -71,7 +89,6 @@ public class AuthServiceImpl implements AuthService {
                     : getOrCreateDefaultOrganization();
             assignedRole = request.role() != null ? request.role() : Role.MEMBER;
         } else if (request.organizationName() != null && !request.organizationName().isBlank()) {
-            // Public signup creating a brand-new isolated workspace: creator is ADMIN of their own workspace
             targetOrg = createOrganization(request.organizationName().trim());
             assignedRole = Role.ADMIN;
         } else if (request.inviteCode() != null && !request.inviteCode().isBlank()) {
@@ -87,7 +104,7 @@ public class AuthServiceImpl implements AuthService {
         user.setRole(assignedRole);
 
         User savedUser = userRepository.save(user);
-        return buildAuthResponse(savedUser);
+        return buildAuthResponse(savedUser, mintRefreshToken(savedUser));
     }
 
     @Override
@@ -112,13 +129,77 @@ public class AuthServiceImpl implements AuthService {
             userRepository.save(user);
         }
 
-        return buildAuthResponse(user);
+        return buildAuthResponse(user, mintRefreshToken(user));
+    }
+
+    @Override
+    @Transactional(noRollbackFor = BadCredentialsException.class)
+    public AuthResponse refreshToken(String rawRefreshToken) {
+        if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
+            throw new BadCredentialsException("Refresh token is required");
+        }
+
+        String tokenHash = sha256Hex(rawRefreshToken.trim());
+        RefreshToken stored = refreshTokenRepository.findByTokenHash(tokenHash)
+                .orElseThrow(() -> new BadCredentialsException("Invalid refresh token"));
+
+        User user = stored.getUser();
+        LocalDateTime now = LocalDateTime.now();
+
+        if (stored.getRevokedAt() != null) {
+            // Token reuse detected: revoke all active sessions for safety
+            revokeAllUserTokensAndRotateVersion(user);
+            throw new BadCredentialsException("Refresh token reuse detected. Please sign in again.");
+        }
+
+        if (stored.getExpiresAt().isBefore(now)) {
+            stored.setRevokedAt(now);
+            refreshTokenRepository.save(stored);
+            throw new BadCredentialsException("Refresh token expired. Please sign in again.");
+        }
+
+        String nextRawToken = generateOpaqueToken();
+        String nextHash = sha256Hex(nextRawToken);
+
+        stored.setRevokedAt(now);
+        stored.setReplacedByTokenHash(nextHash);
+        refreshTokenRepository.save(stored);
+
+        saveRefreshTokenRecord(user, nextHash, now);
+        return buildAuthResponse(user, nextRawToken);
+    }
+
+    @Override
+    public void logout(RefreshTokenRequest request) {
+        if (request != null && Boolean.TRUE.equals(request.allDevices())) {
+            Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+            if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())) {
+                userRepository.findByEmail(auth.getName())
+                        .ifPresent(this::revokeAllUserTokensAndRotateVersion);
+            }
+            return;
+        }
+        if (request != null && request.refreshToken() != null && !request.refreshToken().isBlank()) {
+            String tokenHash = sha256Hex(request.refreshToken().trim());
+            refreshTokenRepository.findByTokenHash(tokenHash).ifPresent(token -> {
+                if (token.getRevokedAt() == null) {
+                    token.setRevokedAt(LocalDateTime.now());
+                    refreshTokenRepository.save(token);
+                }
+            });
+        }
+    }
+
+    @Override
+    public void logoutAll() {
+        User user = getAuthenticatedUser();
+        revokeAllUserTokensAndRotateVersion(user);
     }
 
     @Override
     public AuthResponse getCurrentUser() {
         User user = getAuthenticatedUser();
-        return buildAuthResponse(user);
+        return buildAuthResponse(user, null);
     }
 
     @Override
@@ -141,11 +222,40 @@ public class AuthServiceImpl implements AuthService {
             throw new BadRequestException("Current password is incorrect");
         }
         user.setPassword(passwordEncoder.encode(request.newPassword()));
+        revokeAllUserTokensAndRotateVersion(user);
+    }
+
+    private void revokeAllUserTokensAndRotateVersion(User user) {
+        LocalDateTime now = LocalDateTime.now();
+        List<RefreshToken> activeTokens = refreshTokenRepository.findByUserIdAndRevokedAtIsNull(user.getId());
+        for (RefreshToken token : activeTokens) {
+            token.setRevokedAt(now);
+        }
+        if (!activeTokens.isEmpty()) {
+            refreshTokenRepository.saveAll(activeTokens);
+        }
+        user.setTokenVersion(user.getTokenVersion() + 1);
         userRepository.save(user);
     }
 
-    private AuthResponse buildAuthResponse(User user) {
-        String token = tokenProvider.generateToken(user.getId(), user.getEmail(), user.getRole());
+    private String mintRefreshToken(User user) {
+        String rawToken = generateOpaqueToken();
+        String hash = sha256Hex(rawToken);
+        saveRefreshTokenRecord(user, hash, LocalDateTime.now());
+        return rawToken;
+    }
+
+    private void saveRefreshTokenRecord(User user, String tokenHash, LocalDateTime now) {
+        RefreshToken refreshToken = new RefreshToken();
+        refreshToken.setTokenHash(tokenHash);
+        refreshToken.setUser(user);
+        refreshToken.setCreatedAt(now);
+        refreshToken.setExpiresAt(now.plusNanos(refreshExpirationMs * 1_000_000L));
+        refreshTokenRepository.save(refreshToken);
+    }
+
+    private AuthResponse buildAuthResponse(User user, String refreshToken) {
+        String token = tokenProvider.generateToken(user.getId(), user.getEmail(), user.getRole(), user.getTokenVersion());
         Organization org = user.getOrganization();
         return new AuthResponse(
                 token,
@@ -156,8 +266,24 @@ public class AuthServiceImpl implements AuthService {
                 user.getRole(),
                 org != null ? org.getId() : null,
                 org != null ? org.getName() : null,
-                org != null ? org.getInviteCode() : null
+                org != null ? org.getInviteCode() : null,
+                refreshToken
         );
+    }
+
+    private static String generateOpaqueToken() {
+        byte[] bytes = new byte[32];
+        SECURE_RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(md.digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
     }
 
     private Organization getOrCreateDefaultOrganization() {

@@ -1,6 +1,7 @@
 package com.vcube.teamexpensemanager.controller;
 
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -43,5 +44,18 @@ public class SettlementController {
     @PreAuthorize("@accessControlService.canAccessEvent(#eventId)")
     public ResponseEntity<List<SuggestedSettlementDTO>> getSuggestedSettlements(@PathVariable Long eventId) {
         return ResponseEntity.ok(settlementService.getSuggestedSettlements(eventId));
+    }
+
+    @PostMapping("/event/{eventId}/remind")
+    @PreAuthorize("@accessControlService.canAccessEvent(#eventId)")
+    public ResponseEntity<Map<String, Object>> sendSettlementReminders(@PathVariable Long eventId) {
+        int remindersSent = settlementService.sendSettlementReminders(eventId);
+        return ResponseEntity.ok(Map.of(
+                "eventId", eventId,
+                "remindersSent", remindersSent,
+                "message", remindersSent > 0
+                        ? "Dispatched " + remindersSent + " settlement reminder email(s)"
+                        : "All balances in this event are already settled"
+        ));
     }
 }

@@ -23,6 +23,7 @@ import com.vcube.teamexpensemanager.repository.UserRepository;
 import com.vcube.teamexpensemanager.service.AuditService;
 import com.vcube.teamexpensemanager.service.EventService;
 import com.vcube.teamexpensemanager.service.InvitationService;
+import com.vcube.teamexpensemanager.service.NotificationEmailService;
 
 @Service
 @Transactional
@@ -42,6 +43,9 @@ public class InvitationServiceImpl implements InvitationService {
 
     @Autowired(required = false)
     private AuditService auditService;
+
+    @Autowired(required = false)
+    private NotificationEmailService notificationEmailService;
 
     @Override
     public EventInvitation sendInvitation(Long eventId, InvitationRequest request) {
@@ -80,6 +84,9 @@ public class InvitationServiceImpl implements InvitationService {
         if (auditService != null) {
             auditService.record(eventId, "INVITATION", saved.getId(), "INVITED",
                     "Invited " + normalizedEmail + " to event");
+        }
+        if (notificationEmailService != null) {
+            notificationEmailService.sendEventInvitationEmail(saved);
         }
         return saved;
     }

@@ -476,4 +476,104 @@ class ApiIntegrationTest {
                         .header("Authorization", "Bearer " + acmeToken))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    void actuatorEndpoints_healthIsPublicAndMetricsRequireAdmin() throws Exception {
+        mockMvc.perform(get("/actuator/health"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+
+        mockMvc.perform(get("/actuator/metrics"))
+                .andExpect(status().isUnauthorized());
+
+        MvcResult adminLogin = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"admin@team.io","password":"password123"}
+                                """))
+                .andExpect(status().isOk())
+                .andReturn();
+        String adminToken = JsonPath.read(adminLogin.getResponse().getContentAsString(), "$.token");
+
+        mockMvc.perform(get("/actuator/metrics")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk());
+
+        MvcResult memberReg = mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Viewer Telemetry","email":"telemetry_viewer@team.io","password":"password123"}
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String memberToken = JsonPath.read(memberReg.getResponse().getContentAsString(), "$.token");
+
+        mockMvc.perform(get("/actuator/metrics")
+                        .header("Authorization", "Bearer " + memberToken))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void refreshTokenRotation_reuseDetectionAndLogoutAllRevokeActiveTokens() throws Exception {
+        MvcResult reg = mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Refresh Tester","email":"refresh_tester@team.io","password":"password123"}
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        String accessToken1 = JsonPath.read(reg.getResponse().getContentAsString(), "$.token");
+        String refreshToken1 = JsonPath.read(reg.getResponse().getContentAsString(), "$.refreshToken");
+        assertThat(refreshToken1).isNotBlank();
+
+        // Rotate refresh token 1 -> refresh token 2
+        MvcResult rotated = mockMvc.perform(post("/api/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"refreshToken":"%s"}
+                                """.formatted(refreshToken1)))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        String refreshToken2 = JsonPath.read(rotated.getResponse().getContentAsString(), "$.refreshToken");
+        assertThat(refreshToken2).isNotBlank().isNotEqualTo(refreshToken1);
+
+        // Reusing refreshToken1 triggers reuse detection -> 401 & revokes active access + refresh tokens
+        mockMvc.perform(post("/api/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"refreshToken":"%s"}
+                                """.formatted(refreshToken1)))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/auth/me")
+                        .header("Authorization", "Bearer " + accessToken1))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"refreshToken":"%s"}
+                                """.formatted(refreshToken2)))
+                .andExpect(status().isUnauthorized());
+
+        // Login again and verify /api/auth/logout-all immediately revokes active JWT
+        MvcResult relogin = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"refresh_tester@team.io","password":"password123"}
+                                """))
+                .andExpect(status().isOk())
+                .andReturn();
+        String accessToken2 = JsonPath.read(relogin.getResponse().getContentAsString(), "$.token");
+
+        mockMvc.perform(post("/api/auth/logout-all")
+                        .header("Authorization", "Bearer " + accessToken2))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/auth/me")
+                        .header("Authorization", "Bearer " + accessToken2))
+                .andExpect(status().isUnauthorized());
+    }
 }

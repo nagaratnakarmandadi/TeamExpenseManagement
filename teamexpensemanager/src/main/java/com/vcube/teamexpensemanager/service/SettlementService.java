@@ -13,4 +13,6 @@ public interface SettlementService {
     List<Settlement> getSettlementsByEvent(Long eventId);
 
     List<SuggestedSettlementDTO> getSuggestedSettlements(Long eventId);
+
+    int sendSettlementReminders(Long eventId);
 }

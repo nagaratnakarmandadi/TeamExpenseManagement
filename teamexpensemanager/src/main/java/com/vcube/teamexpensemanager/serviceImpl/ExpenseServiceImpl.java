@@ -32,6 +32,7 @@ import com.vcube.teamexpensemanager.repository.UserRepository;
 import com.vcube.teamexpensemanager.security.AccessControlService;
 import com.vcube.teamexpensemanager.service.AuditService;
 import com.vcube.teamexpensemanager.service.ExpenseService;
+import com.vcube.teamexpensemanager.service.NotificationEmailService;
 
 @Service
 @Transactional
@@ -53,6 +54,9 @@ public class ExpenseServiceImpl implements ExpenseService {
 
 	@Autowired(required = false)
 	private AuditService auditService;
+
+	@Autowired(required = false)
+	private NotificationEmailService notificationEmailService;
 
 	@Override
 	public Expense createExpense(ExpenseRequest request) {
@@ -184,6 +188,10 @@ public class ExpenseServiceImpl implements ExpenseService {
 			String reasonSuffix = saved.getRejectionReason() != null ? " — " + saved.getRejectionReason() : "";
 			auditService.record(saved.getEvent().getId(), "EXPENSE", saved.getId(), request.status().name(),
 					"Marked '" + saved.getDescription() + "' as " + request.status().name() + reasonSuffix);
+		}
+		if (notificationEmailService != null
+				&& (request.status() == ApprovalStatus.APPROVED || request.status() == ApprovalStatus.REJECTED)) {
+			notificationEmailService.sendExpenseApprovalEmail(saved);
 		}
 		return saved;
 	}
