@@ -11,13 +11,19 @@ export const authService = {
     return response.data;
   },
 
-  // POST /api/auth/register
+  // POST /api/auth/register (switches active browser session)
   register: async (userData) => {
     const response = await api.post('/api/auth/register', userData);
     if (response.data?.token) {
       localStorage.setItem('auth_token', response.data.token);
       localStorage.setItem('auth_user', JSON.stringify(response.data));
     }
+    return response.data;
+  },
+
+  // POST /api/auth/register by Admin without replacing current session token
+  registerMemberByAdmin: async (userData) => {
+    const response = await api.post('/api/auth/register', userData);
     return response.data;
   },
 

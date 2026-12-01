@@ -80,6 +80,18 @@ public class AccessControlService {
         return canAccessEvent(attachment.getExpense().getEvent().getId());
     }
 
+    public boolean isSelf(Long userId) {
+        if (userId == null) {
+            return false;
+        }
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getPrincipal())) {
+            return false;
+        }
+        User user = userRepository.findByEmail(auth.getName()).orElse(null);
+        return user != null && user.getId().equals(userId);
+    }
+
     public boolean isEventParticipantOrCreator(Event event, User user) {
         if (user.getRole() == Role.ADMIN) {
             return true;

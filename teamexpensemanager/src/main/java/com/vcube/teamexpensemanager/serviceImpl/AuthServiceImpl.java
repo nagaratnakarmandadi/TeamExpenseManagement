@@ -43,7 +43,23 @@ public class AuthServiceImpl implements AuthService {
         user.setName(request.name().trim());
         user.setEmail(request.email().trim().toLowerCase());
         user.setPassword(passwordEncoder.encode(request.password()));
-        user.setRole(request.role() != null ? request.role() : Role.MEMBER);
+
+        // Only an authenticated ADMIN can assign privileged roles (ADMIN / MANAGER) during registration
+        Authentication currentAuth = SecurityContextHolder.getContext().getAuthentication();
+        boolean isCallerAdmin = currentAuth != null
+                && currentAuth.isAuthenticated()
+                && !"anonymousUser".equals(currentAuth.getPrincipal())
+                && currentAuth.getAuthorities().stream()
+                        .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+
+        Role requestedRole = request.role();
+        if (isCallerAdmin && requestedRole != null) {
+            user.setRole(requestedRole);
+        } else if (requestedRole == Role.VIEWER) {
+            user.setRole(Role.VIEWER);
+        } else {
+            user.setRole(Role.MEMBER);
+        }
 
         User savedUser = userRepository.save(user);
         String token = tokenProvider.generateToken(savedUser.getId(), savedUser.getEmail(), savedUser.getRole());

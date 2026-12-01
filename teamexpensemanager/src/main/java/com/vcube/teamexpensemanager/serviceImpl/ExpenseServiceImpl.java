@@ -122,6 +122,7 @@ public class ExpenseServiceImpl implements ExpenseService {
 	@Override
 	public Expense updateExpense(Long id, ExpenseRequest request) {
 		Expense expense = getExpenseById(id);
+		BigDecimal previousAmount = expense.getAmount();
 
 		Event event = eventRepository.findById(request.eventId())
 				.orElseThrow(() -> new ResourceNotFoundException("Event with ID " + request.eventId() + " not found"));
@@ -130,6 +131,16 @@ public class ExpenseServiceImpl implements ExpenseService {
 				.orElseThrow(() -> new ResourceNotFoundException("User with ID " + request.userId() + " not found"));
 
 		applyExpenseMetadata(expense, request, event, paidByUser);
+
+		// Prevent post-approval amount tampering: re-require approval if an approved/rejected amount changes
+		boolean hadReviewDecision = expense.getApprovedBy() != null || expense.getApprovalStatus() == ApprovalStatus.REJECTED;
+		boolean amountChanged = previousAmount == null || previousAmount.compareTo(expense.getAmount()) != 0;
+		if (hadReviewDecision && amountChanged) {
+			expense.setApprovalStatus(ApprovalStatus.PENDING);
+			expense.setApprovedBy(null);
+			expense.setApprovedAt(null);
+			expense.setRejectionReason(null);
+		}
 
 		SplitType splitType = request.splitType() != null ? request.splitType() : SplitType.EQUAL;
 		expense.setSplitType(splitType);

@@ -273,15 +273,13 @@ export default function Login() {
 
             {mode === 'register' && (
               <div className="form-group">
-                <label className="form-label">Assign Role <span className="req">*</span></label>
+                <label className="form-label">Account Role <span className="req">*</span></label>
                 <select
                   className="form-control"
-                  value={formData.role}
+                  value={formData.role === 'VIEWER' ? 'VIEWER' : 'MEMBER'}
                   onChange={(e) => setFormData({ ...formData, role: e.target.value })}
                 >
                   <option value="MEMBER">Member (Standard)</option>
-                  <option value="MANAGER">Manager (Events & Approvals)</option>
-                  <option value="ADMIN">System Administrator</option>
                   <option value="VIEWER">Viewer (Read-Only)</option>
                 </select>
               </div>

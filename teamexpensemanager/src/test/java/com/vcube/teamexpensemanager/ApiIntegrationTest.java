@@ -66,6 +66,16 @@ class ApiIntegrationTest {
 
         mockMvc.perform(get("/api/v1/reports/summary"))
                 .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/auth/me"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/auth/change-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"currentPassword":"a","newPassword":"newpassword123"}
+                                """))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -304,15 +314,45 @@ class ApiIntegrationTest {
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk());
 
-        // 13. Per-Event Access Control (IDOR Protection): Outsider MEMBER cannot read or write this event
+        // 13. Security checks: public self-registration cannot escalate to ADMIN, and user cannot modify another user's UPI
         MvcResult outsiderReg = mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"name":"Outsider","email":"outsider_ci@team.io","password":"password123","role":"MEMBER"}
+                                {"name":"Outsider","email":"outsider_ci@team.io","password":"password123","role":"ADMIN"}
                                 """))
                 .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.role").value("MEMBER"))
                 .andReturn();
         String outsiderToken = JsonPath.read(outsiderReg.getResponse().getContentAsString(), "$.token");
+
+        mockMvc.perform(put("/api/users/" + adminId + "/profile")
+                        .header("Authorization", "Bearer " + outsiderToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Admin Spoofed","upiId":"attacker@okicici"}
+                                """))
+                .andExpect(status().isForbidden());
+
+        // Post-approval amount tampering resets approvalStatus back to PENDING
+        String tamperedPayload = """
+                {
+                  "description":"Client Hotel",
+                  "amount":950.00,
+                  "category":"Accommodation",
+                  "expenseDate":"2026-12-15",
+                  "eventId":%d,
+                  "userId":%d,
+                  "splitType":"EQUAL",
+                  "splits":[{"userId":%d},{"userId":%d}]
+                }
+                """.formatted(eventId.longValue(), adminId.longValue(), adminId.longValue(), memberId.longValue());
+
+        mockMvc.perform(put("/api/expenses/" + expenseId)
+                        .header("Authorization", "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(tamperedPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvalStatus").value("PENDING"));
 
         mockMvc.perform(get("/api/v1/events/" + eventId)
                         .header("Authorization", "Bearer " + outsiderToken))

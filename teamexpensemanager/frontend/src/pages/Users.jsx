@@ -92,8 +92,8 @@ export default function Users() {
 
     try {
       setIsSubmitting(true);
-      // Register with role and hashed password via authService
-      await authService.register({
+      // Register with role and hashed password without overwriting Admin's own session
+      await authService.registerMemberByAdmin({
         name: newUser.name.trim(),
         email: newUser.email.trim().toLowerCase(),
         password: newUser.password,
