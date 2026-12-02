@@ -8,28 +8,18 @@ import { reportService } from '../services/reportService';
 
 export default function Navbar({ onMenuToggle, onOpenNewExpense }) {
   const navigate = useNavigate();
-  const [currentUser, setCurrentUser] = useState(authService.getUser());
+  const [currentUser] = useState(() => authService.getUser());
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
+  const [todayFormatted] = useState(() =>
+    new Intl.DateTimeFormat('en-US', {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    }).format(new Date())
+  );
   const dropdownRef = useRef(null);
-
-  useEffect(() => {
-    const user = authService.getUser();
-    if (user) {
-      setCurrentUser(user);
-      loadNotifications(user);
-    }
-  }, []);
-
-  useEffect(() => {
-    const handleOutsideClick = (e) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
-        setNotificationsOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, []);
 
   const loadNotifications = async (user) => {
     try {
@@ -85,12 +75,23 @@ export default function Navbar({ onMenuToggle, onOpenNewExpense }) {
     }
   };
 
-  const todayFormatted = new Intl.DateTimeFormat('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  }).format(new Date());
+  useEffect(() => {
+    if (!currentUser) return undefined;
+    const timer = setTimeout(() => {
+      loadNotifications(currentUser);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [currentUser]);
+
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setNotificationsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
 
   return (
     <header

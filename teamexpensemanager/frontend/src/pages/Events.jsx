@@ -61,10 +61,6 @@ export default function Events() {
 
   const [feedback, setFeedback] = useState(null);
 
-  useEffect(() => {
-    loadData();
-  }, []);
-
   const loadData = async () => {
     try {
       setLoading(true);
@@ -82,6 +78,13 @@ export default function Events() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      loadData();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
 
   const showFeedback = (type, message) => {
     setFeedback({ type, message });

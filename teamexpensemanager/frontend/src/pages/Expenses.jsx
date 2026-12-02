@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   Receipt,
@@ -49,7 +49,7 @@ export default function Expenses() {
   const [isEditing, setIsEditing] = useState(false);
   const [editingId, setEditingId] = useState(null);
 
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState(() => ({
     description: '',
     amount: '',
     category: 'Food',
@@ -61,7 +61,7 @@ export default function Expenses() {
     invoiceNumber: '',
     isReimbursable: true,
     requireApproval: false,
-  });
+  }));
   const [receiptFile, setReceiptFile] = useState(null);
   const [showBusinessOptions, setShowBusinessOptions] = useState(false);
   const [splitData, setSplitData] = useState({ splitType: 'EQUAL', splits: [], isValid: true, error: null });
@@ -83,16 +83,6 @@ export default function Expenses() {
   // Feedback notifications
   const [feedback, setFeedback] = useState(null);
 
-  useEffect(() => {
-    loadAllData();
-  }, []);
-
-  useEffect(() => {
-    if (location.state?.openCreateModal && !loading && events.length > 0) {
-      openAddModal();
-    }
-  }, [location.state, loading, events]);
-
   const loadAllData = async () => {
     try {
       setLoading(true);
@@ -111,6 +101,13 @@ export default function Expenses() {
     }
   };
 
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      loadAllData();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
+
   const showFeedback = (type, message) => {
     setFeedback({ type, message });
     setTimeout(() => setFeedback(null), 4500);
@@ -124,12 +121,12 @@ export default function Expenses() {
     }).format(val || 0);
   };
 
-  const isCorporateEvent = (eventIdVal) => {
+  const isCorporateEvent = useCallback((eventIdVal) => {
     const ev = events.find((e) => String(e.id) === String(eventIdVal));
     return ['TEAM_PROJECT', 'OFFSITE', 'DEPARTMENT'].includes(ev?.eventType || 'TEAM_PROJECT');
-  };
+  }, [events]);
 
-  const openAddModal = () => {
+  const openAddModal = useCallback(() => {
     setIsEditing(false);
     setEditingId(null);
     setReceiptFile(null);
@@ -150,7 +147,15 @@ export default function Expenses() {
     });
     setFormErrors({});
     setIsModalOpen(true);
-  };
+  }, [events, users, isCorporateEvent]);
+
+  useEffect(() => {
+    if (!location.state?.openCreateModal || loading || events.length === 0) return undefined;
+    const timer = setTimeout(() => {
+      openAddModal();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [location.state, loading, events.length, openAddModal]);
 
   const openEditModal = (expense) => {
     setIsEditing(true);

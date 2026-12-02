@@ -9,7 +9,8 @@ import {
   User,
   Key,
   Building2,
-  Copy
+  Copy,
+  LogOut
 } from 'lucide-react';
 import api from '../services/api';
 import { userService } from '../services/userService';
@@ -32,9 +33,10 @@ export default function Settings() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState(null);
 
-  // Change Password Form
+  // Change Password & Session Security
   const [pwdForm, setPwdForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [savingPwd, setSavingPwd] = useState(false);
+  const [revokingSessions, setRevokingSessions] = useState(false);
   const [pwdFeedback, setPwdFeedback] = useState(null);
 
   // Organization / Workspace Card
@@ -43,12 +45,6 @@ export default function Settings() {
   const [orgForm, setOrgForm] = useState({ name: '', slug: '', inviteCode: '', gstin: '' });
   const [savingOrg, setSavingOrg] = useState(false);
   const [orgFeedback, setOrgFeedback] = useState(null);
-
-  useEffect(() => {
-    checkConnection();
-    loadMyProfile();
-    loadOrganization();
-  }, []);
 
   const checkConnection = async () => {
     setBackendStatus('checking');
@@ -156,6 +152,15 @@ export default function Settings() {
       // ignore
     }
   };
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      checkConnection();
+      loadMyProfile();
+      loadOrganization();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
 
   const handleSaveOrg = async (e) => {
     e.preventDefault();
@@ -417,7 +422,25 @@ export default function Settings() {
               </div>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '8px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginTop: '8px' }}>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                disabled={revokingSessions}
+                style={{ gap: '6px' }}
+                onClick={async () => {
+                  try {
+                    setRevokingSessions(true);
+                    await authService.logoutAll();
+                  } catch (err) {
+                    setPwdFeedback({ type: 'danger', message: err.message || 'Failed to revoke sessions.' });
+                    setRevokingSessions(false);
+                  }
+                }}
+              >
+                <LogOut size={14} />
+                <span>{revokingSessions ? 'Revoking...' : 'Sign Out All Devices'}</span>
+              </button>
               <button type="submit" className="btn btn-secondary btn-sm" disabled={savingPwd} style={{ gap: '6px' }}>
                 <Key size={14} />
                 <span>{savingPwd ? 'Updating...' : 'Update Password'}</span>

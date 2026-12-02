@@ -7,7 +7,6 @@ import {
   Sparkles, 
   FileText, 
   Coffee, 
-  HelpCircle,
   Tag
 } from 'lucide-react';
 

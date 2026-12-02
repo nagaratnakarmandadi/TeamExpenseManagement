@@ -1,754 +1,123 @@
-# Team Expense Management API
+# Team Expense Management Suite
 
-A **Spring Boot REST API** for managing team events, members, and expenses.
-
-This application allows users to create events, add/remove members from events, and manage expenses associated with those events.
+A multi-tenant **Spring Boot 4 + React 19 + MySQL 8** SaaS application for managing shared team expenses, custom splits, manager approvals, receipt attachments (local disk or S3/Cloudflare R2/MinIO), greedy debt simplification with UPI QR deep-links, audit trails, and CSV/PDF reports.
 
 ---
 
-## 🚀 Features
+## Architecture Overview
 
-* Create and view events
-* Get event details by ID
-* Add members to an event
-* Remove members from an event
-* Create expenses
-* View all expenses
-* View expense details by ID
-* Get expenses for a specific event
-* Update expenses
-* Delete expenses
-* Request validation using Jakarta Validation
-* RESTful API architecture
-* Proper HTTP status codes using `ResponseEntity`
+```mermaid
+flowchart LR
+    UI["React 19 + Vite SPA<br/>(HashRouter + Recharts + QRCode)"] -->|"Bearer JWT + Auto-Refresh"| RL["AuthRateLimitFilter<br/>(IP Fixed Window -> 429)"]
+    RL --> JWT["JwtAuthenticationFilter<br/>(JWT + tokenVersion check)"]
+    JWT --> API["Spring Boot 4 REST API<br/>(RBAC + Multi-Tenant Isolation)"]
+    API --> DB[("MySQL 8.0<br/>Flyway V1–V3 Migrations")]
+    API --> OBJ["ReceiptStorageProvider<br/>(Local Disk | S3 / R2 SigV4)"]
+    API --> MAIL["NotificationEmailService<br/>(@Async SMTP HTML Alerts)"]
+    API --> OBS["Actuator + Prometheus<br/>(/actuator/health, metrics, ECS logs)"]
+```
+
+### Core Capabilities
+
+- **Multi-Tenant Organizations & RBAC:** Isolated tenant workspaces (`organizations71`) with invite-code onboarding, `ADMIN` / `MANAGER` / `MEMBER` / `VIEWER` roles, and strict server-side `@PreAuthorize` enforcement (`AccessControlService`).
+- **Rotating Refresh Tokens & Revocation:** Short-lived JWT access tokens paired with SHA-256 hashed 256-bit refresh tokens (`refresh_tokens71`), automatic reuse detection, per-user `token_version` invalidation (`/api/auth/logout-all`, `/api/auth/change-password`), and seamless silent refresh in the React Axios interceptor.
+- **Smart Expense Splitting & Approvals:** Supports `EQUAL`, `EXACT`, and `PERCENTAGE` splits (`ROUND_HALF_UP`), vendor/GSTIN/invoice tracking, and manager approval/rejection workflows (`PENDING` / `APPROVED` / `REJECTED`).
+- **Debt Simplification & UPI Pay:** Net balance calculation + greedy min-cash-flow settlement solver generating `upi://pay?...` deep links & scannable QR codes, plus one-click settlement reminder emails (`POST /api/v1/settlements/event/{eventId}/remind`).
+- **Pluggable Receipt Storage (`local` / `s3`):** Zero-SDK Java `HttpClient` + AWS SigV4 (`AWS4-HMAC-SHA256`) implementation (`S3ReceiptStorageProvider`) compatible with AWS S3, Cloudflare R2, and MinIO alongside `LocalReceiptStorageProvider`.
+- **Database Migrations & Observability:** Versioned Flyway SQL migrations (`V1`–`V3`) with Hibernate `ddl-auto=validate`, Spring Boot Actuator (`/actuator/health`, `/actuator/metrics`, `/actuator/prometheus`), IP brute-force protection on `/api/auth/*`, and ECS JSON structured logging in production.
 
 ---
 
-## 🏗️ Project Architecture
+## Database Schema (Flyway Migrations)
 
-The application follows a layered architecture:
-
-```text
-Client
-  |
-  v
-Controller Layer
-  |
-  v
-Service Layer
-  |
-  v
-Repository Layer
-  |
-  v
-Database
-```
-
-### Layers
-
-| Layer      | Responsibility                                        |
-| ---------- | ----------------------------------------------------- |
-| Controller | Handles HTTP requests and responses                   |
-| Service    | Contains business logic                               |
-| Repository | Communicates with the database                        |
-| Entity     | Represents database tables                            |
-| DTO        | Transfers request data between client and application |
+| Migration | Tables / Changes |
+| --- | --- |
+| `V1__init_schema.sql` | Baseline schema: `organizations71`, `user71`, `event71`, `event_members`, `expenses71`, `expense_splits71`, `expense_attachments71`, `settlements71`, `event_invitations71`, `audit_logs71` |
+| `V2__add_attachment_storage_provider.sql` | Adds `storage_provider` (`local` / `s3`) to `expense_attachments71` |
+| `V3__add_refresh_tokens_and_token_version.sql` | Creates `refresh_tokens71` and adds `token_version` to `user71` |
 
 ---
 
-## 📁 Project Structure
+## Key API Endpoints
 
-```text
-src
-└── main
-    └── java
-        └── com.example.teamexpense
-            ├── controller
-            │   ├── EventController.java
-            │   └── ExpenseController.java
-            │
-            ├── dto
-            │   ├── EventRequest.java
-            │   └── ExpenseRequest.java
-            │
-            ├── entity
-            │   ├── Event.java
-            │   └── Expense.java
-            │
-            ├── service
-            │   ├── EventService.java
-            │   └── ExpenseService.java
-            │
-            └── repository
-                ├── EventRepository.java
-                └── ExpenseRepository.java
-```
+| Domain | Endpoints |
+| --- | --- |
+| **Auth & Sessions** | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `POST /api/auth/logout-all`, `GET /api/auth/me`, `POST /api/auth/change-password` |
+| **Organizations** | `GET /api/v1/organizations/current`, `PUT /api/v1/organizations/current` |
+| **Events & Budgets** | `GET/POST /api/v1/events`, `GET/PUT /api/v1/events/{id}`, `PATCH /api/v1/events/{id}/status`, `GET /api/v1/events/{id}/budget-summary`, `POST/DELETE /api/v1/events/{id}/members/{userId}` |
+| **Expenses & Receipts** | `GET/POST/PUT/DELETE /api/expenses`, `PATCH /api/expenses/{id}/approval`, `POST/GET/DELETE /api/expenses/{id}/attachments` |
+| **Balances & Settlements** | `GET /api/v1/events/{id}/balances`, `GET /api/v1/events/{id}/suggested-settlements`, `POST /api/v1/settlements`, `POST /api/v1/settlements/event/{id}/remind` |
+| **Invitations & Audit** | `POST/GET /api/v1/events/{id}/invitations`, `GET /api/v1/invitations/my`, `POST /api/v1/invitations/{token}/accept\|decline`, `GET /api/v1/audit-logs` |
+| **Reports & Telemetry** | `GET /api/v1/reports/summary`, CSV/PDF exports under `/api/v1/reports/**`, `GET /actuator/health`, `GET /actuator/metrics` (`ADMIN`), `GET /actuator/prometheus` (`ADMIN`) |
+
+Interactive OpenAPI documentation is available locally at `http://localhost:9191/swagger-ui.html` (disabled by default in `prod` unless `SPRINGDOC_SWAGGER_UI_ENABLED=true`).
 
 ---
 
-# 🔗 API Endpoints
+## Local Development
 
-## 1. Event APIs
+### Prerequisites
+- Java 21+, Maven Wrapper (`mvnw` / `mvnw.cmd`)
+- Node.js 20+ & npm
+- MySQL 8.0 (`expenses` schema on `localhost:3306`, default `root`/`root` overridable via env vars)
 
-Base URL:
-
-```text
-/api/events
+### 1. Run Backend (Spring Boot + Flyway)
+```bash
+cd teamexpensemanager
+./mvnw spring-boot:run
 ```
 
-### Create Event
-
-**POST**
-
-```text
-/api/events
+### 2. Run Frontend (React + Vite)
+```bash
+cd teamexpensemanager/frontend
+npm ci
+npm run lint
+npm run build   # builds static assets into ../src/main/resources/static
+npm run dev     # Vite dev server on http://localhost:5173
 ```
 
-### Request
-
-```json
-{
-  "name": "Goa Trip",
-  "description": "Team vacation",
-  "date": "2026-10-15"
-}
-```
-
-### Response
-
-**HTTP 201 Created**
-
-```json
-{
-  "id": 1,
-  "name": "Goa Trip",
-  "description": "Team vacation",
-  "date": "2026-10-15"
-}
-```
+### Seeded Demo Accounts (`DataInitializer`)
+| Role | Email | Password |
+| --- | --- | --- |
+| `ADMIN` | `admin@team.io` | `password123` |
+| `MANAGER` | `manager@team.io` | `password123` |
+| `MEMBER` | `alice@team.io` | `password123` |
 
 ---
 
-### Get All Events
+## Testing & Quality Gates
 
-**GET**
-
-```text
-/api/events
-```
-
-### Response
-
-**HTTP 200 OK**
-
-```json
-[
-  {
-    "id": 1,
-    "name": "Goa Trip",
-    "description": "Team vacation",
-    "date": "2026-10-15"
-  }
-]
-```
+- **Backend Unit & MySQL Integration Suite:**
+  ```bash
+  cd teamexpensemanager
+  SPRING_JPA_HIBERNATE_DDL_AUTO=validate ./mvnw -B test
+  ```
+- **Frontend Lint (`oxlint`) & Production Bundle:**
+  ```bash
+  cd teamexpensemanager/frontend
+  npm run lint && npm run build
+  ```
+- **Playwright End-to-End Suite (against running Spring Boot server):**
+  ```bash
+  cd teamexpensemanager/frontend
+  npm run test:e2e
+  ```
+- **CI/CD:** `.github/workflows/ci.yml` executes frontend lint/build, backend unit + MySQL 8.0 integration tests (`ddl-auto=validate`), and production multi-stage Docker image builds on every push/PR to `master` and `main`.
 
 ---
 
-### Get Event By ID
+## Docker & Cloud Deployment
 
-**GET**
-
-```text
-/api/events/{id}
-```
-
-### Example
-
-```text
-/api/events/1
-```
-
-### Response
-
-**HTTP 200 OK**
-
-```json
-{
-  "id": 1,
-  "name": "Goa Trip",
-  "description": "Team vacation",
-  "date": "2026-10-15"
-}
-```
-
----
-
-### Add Member to Event
-
-**POST**
-
-```text
-/api/events/{eventId}/members/{userId}
-```
-
-### Example
-
-```text
-/api/events/1/members/5
-```
-
-This adds user `5` to event `1`.
-
-### Response
-
-**HTTP 200 OK**
-
-```json
-{
-  "id": 1,
-  "name": "Goa Trip",
-  "members": [
-    {
-      "id": 5
-    }
-  ]
-}
-```
-
----
-
-### Remove Member from Event
-
-**DELETE**
-
-```text
-/api/events/{eventId}/members/{userId}
-```
-
-### Example
-
-```text
-/api/events/1/members/5
-```
-
-This removes user `5` from event `1`.
-
----
-
-# 💰 2. Expense APIs
-
-Base URL:
-
-```text
-/api/expenses
-```
-
----
-
-### Create Expense
-
-**POST**
-
-```text
-/api/expenses
-```
-
-### Request
-
-```json
-{
-  "eventId": 1,
-  "description": "Hotel",
-  "amount": 5000,
-  "paidBy": 5
-}
-```
-
-### Response
-
-**HTTP 201 Created**
-
-```json
-{
-  "id": 1,
-  "description": "Hotel",
-  "amount": 5000
-}
-```
-
----
-
-### Get All Expenses
-
-**GET**
-
-```text
-/api/expenses
-```
-
-### Response
-
-**HTTP 200 OK**
-
-```json
-[
-  {
-    "id": 1,
-    "description": "Hotel",
-    "amount": 5000
-  },
-  {
-    "id": 2,
-    "description": "Food",
-    "amount": 2500
-  }
-]
-```
-
----
-
-### Get Expense By ID
-
-**GET**
-
-```text
-/api/expenses/{id}
-```
-
-### Example
-
-```text
-/api/expenses/1
-```
-
----
-
-### Get Expenses By Event
-
-**GET**
-
-```text
-/api/expenses/event/{eventId}
-```
-
-### Example
-
-```text
-/api/expenses/event/1
-```
-
-This returns all expenses belonging to event `1`.
-
----
-
-### Update Expense
-
-**PUT**
-
-```text
-/api/expenses/{id}
-```
-
-### Example
-
-```text
-/api/expenses/1
-```
-
-### Request
-
-```json
-{
-  "eventId": 1,
-  "description": "Hotel Updated",
-  "amount": 5500,
-  "paidBy": 5
-}
-```
-
-### Response
-
-**HTTP 200 OK**
-
-Returns the updated expense.
-
----
-
-### Delete Expense
-
-**DELETE**
-
-```text
-/api/expenses/{id}
-```
-
-### Example
-
-```text
-/api/expenses/1
-```
-
-### Response
-
-**HTTP 204 No Content**
-
-The expense is successfully deleted.
-
----
-
-# 📊 API Summary
-
-| Method | Endpoint                                 | Description           |
-| ------ | ---------------------------------------- | --------------------- |
-| POST   | `/api/events`                            | Create event          |
-| GET    | `/api/events`                            | Get all events        |
-| GET    | `/api/events/{id}`                       | Get event by ID       |
-| POST   | `/api/events/{eventId}/members/{userId}` | Add member            |
-| DELETE | `/api/events/{eventId}/members/{userId}` | Remove member         |
-| POST   | `/api/expenses`                          | Create expense        |
-| GET    | `/api/expenses`                          | Get all expenses      |
-| GET    | `/api/expenses/{id}`                     | Get expense by ID     |
-| GET    | `/api/expenses/event/{eventId}`          | Get expenses by event |
-| PUT    | `/api/expenses/{id}`                     | Update expense        |
-| DELETE | `/api/expenses/{id}`                     | Delete expense        |
-
----
-
-# 🛠️ Technologies Used
-
-* Java
-* Spring Boot
-* Spring Web
-* Spring Data JPA
-* Hibernate
-* Jakarta Validation
-* MySQL
-* Maven
-* REST API
-* JSON
-* Postman
-
----
-
-# 📦 Maven Dependencies
-
-The project requires dependencies for:
-
-```text
-Spring Web
-Spring Data JPA
-MySQL Driver
-Validation
-Lombok
-Spring Boot DevTools
-```
-
-Example:
-
-```xml
-<dependencies>
-
-    <dependency>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-web</artifactId>
-    </dependency>
-
-    <dependency>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-data-jpa</artifactId>
-    </dependency>
-
-    <dependency>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-validation</artifactId>
-    </dependency>
-
-    <dependency>
-        <groupId>com.mysql</groupId>
-        <artifactId>mysql-connector-j</artifactId>
-        <scope>runtime</scope>
-    </dependency>
-
-</dependencies>
-```
-
----
-
-# ⚙️ Configuration
-
-Configure the database in:
-
-```text
-src/main/resources/application.properties
-```
-
-Example:
-
-```properties
-spring.datasource.url=jdbc:mysql://localhost:3306/teamexpense
-spring.datasource.username=root
-spring.datasource.password=your_password
-
-spring.jpa.hibernate.ddl-auto=update
-spring.jpa.show-sql=true
-
-server.port=8080
-```
-
-> Replace the database name, username, and password according to your local environment.
-
----
-
-# ▶️ How to Run
-
-### 1. Clone the Repository
+Multi-stage Docker builds bundle the Vite frontend inside the Spring Boot executable JAR running as a non-root `appuser` (`teamexpensemanager/Dockerfile`):
 
 ```bash
-git clone <your-github-repository-url>
+cd teamexpensemanager
+cp .env.example .env
+# Edit .env with strong MYSQL_ROOT_PASSWORD, APP_JWT_SECRET (>=32 chars), S3 & SMTP credentials
+docker compose up -d --build
 ```
 
-### 2. Open the Project
-
-Open the project in:
-
-* IntelliJ IDEA
-* Eclipse
-* Spring Tool Suite
-* VS Code
-
-### 3. Configure MySQL
-
-Create the database:
-
-```sql
-CREATE DATABASE teamexpense;
-```
-
-Update the database credentials in:
-
-```text
-application.properties
-```
-
-### 4. Build the Project
-
-```bash
-mvn clean install
-```
-
-### 5. Run the Application
-
-```bash
-mvn spring-boot:run
-```
-
-Or run the main Spring Boot application class directly from the IDE.
-
----
-
-# 🧪 Testing APIs
-
-You can test the APIs using:
-
-* Postman
-* Swagger/OpenAPI
-* cURL
-* Browser for GET requests
-
-Example:
-
-```text
-GET http://localhost:8080/api/events
-```
-
-```text
-GET http://localhost:8080/api/expenses
-```
-
----
-
-# 🔄 Application Flow
-
-### Event Creation
-
-```text
-Client
-   |
-   | POST /api/events
-   v
-EventController
-   |
-   v
-EventService
-   |
-   v
-EventRepository
-   |
-   v
-MySQL Database
-```
-
-### Expense Creation
-
-```text
-Client
-   |
-   | POST /api/expenses
-   v
-ExpenseController
-   |
-   v
-ExpenseService
-   |
-   v
-ExpenseRepository
-   |
-   v
-MySQL Database
-```
-
----
-
-# 🔐 Validation
-
-The application uses:
-
-```java
-@Valid
-```
-
-to validate incoming request data.
-
-Example:
-
-```java
-@PostMapping
-public ResponseEntity<Expense> createExpense(
-        @Valid @RequestBody ExpenseRequest request) {
-
-    return ResponseEntity
-            .status(HttpStatus.CREATED)
-            .body(expenseService.createExpense(request));
-}
-```
-
-If the request contains invalid data, Spring's validation mechanism can reject the request before it reaches the service layer.
-
----
-
-# 📌 HTTP Status Codes
-
-The application uses appropriate HTTP status codes:
-
-| Status                    | Meaning                           |
-| ------------------------- | --------------------------------- |
-| 200 OK                    | Request successfully processed    |
-| 201 Created               | New resource successfully created |
-| 204 No Content            | Resource successfully deleted     |
-| 400 Bad Request           | Invalid request data              |
-| 404 Not Found             | Resource not found                |
-| 500 Internal Server Error | Unexpected server error           |
-
----
-
-# 🎯 Business Use Case
-
-The application can be used for managing expenses for:
-
-* Team outings
-* Office trips
-* Group vacations
-* Project events
-* Team lunches
-* Sports events
-* Group celebrations
-
-### Example
-
-A team plans a **Goa Trip**.
-
-```text
-Goa Trip
-   |
-   +-- Members
-   |     +-- User 1
-   |     +-- User 2
-   |     +-- User 3
-   |
-   +-- Expenses
-         +-- Hotel       ₹5,000
-         +-- Food        ₹2,500
-         +-- Transport   ₹3,000
-```
-
-The application maintains the event, members, and expenses through REST APIs.
-
----
-
-# 👨‍💻 Future Enhancements
-
-Possible future improvements:
-
-* User registration and login
-* Spring Security
-* JWT authentication
-* Role-based authorization
-* Expense splitting
-* Automatic settlement calculation
-* Who-owes-whom calculation
-* Email notifications
-* Pagination and sorting
-* Global exception handling
-* Swagger/OpenAPI documentation
-* Spring Boot Actuator
-* Docker support
-* React/Angular frontend
-
----
-
-# 📚 Learning Concepts Covered
-
-This project demonstrates important Spring Boot concepts:
-
-```text
-Spring Boot
-     ↓
-REST Controllers
-     ↓
-DTOs
-     ↓
-Validation
-     ↓
-Service Layer
-     ↓
-Spring Data JPA
-     ↓
-Hibernate
-     ↓
-MySQL
-     ↓
-REST API Testing
-```
-
-It is a good project for understanding how a **real-world Spring Boot CRUD + relationship-based REST application** is structured.
-
----
-
-## 👨‍💻 Author
-
-**Srikanth**
-
-Java Full Stack Developer / Trainer
-
-Technologies:
-
-```text
-Java | Spring Boot | REST API | Spring Data JPA
-Hibernate | MySQL | Microservices
-```
-
----
-
-## ⭐ Support
-
-If you find this project useful, consider giving the repository a ⭐ on GitHub.
+Ready-to-deploy cloud manifests are included in `teamexpensemanager/`:
+- **Render:** [`teamexpensemanager/render.yaml`](teamexpensemanager/render.yaml)
+- **Railway:** [`teamexpensemanager/railway.json`](teamexpensemanager/railway.json)
+- **Step-by-step cloud guide:** [`teamexpensemanager/DEPLOYMENT.md`](teamexpensemanager/DEPLOYMENT.md)

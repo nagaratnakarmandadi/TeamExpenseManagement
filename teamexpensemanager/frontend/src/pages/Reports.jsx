@@ -1,9 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  TrendingUp,
   Receipt,
   Award,
-  Calendar,
   AlertCircle,
   Download,
   Printer,
@@ -34,23 +32,18 @@ const COLORS = ['#5146D8', '#16A36A', '#F0A43A', '#DC4C4C', '#0EA5E9', '#8B5CF6'
 
 export default function Reports() {
   const [expenses, setExpenses] = useState([]);
-  const [events, setEvents] = useState([]);
-  const [users, setUsers] = useState([]);
   const [orgSummary, setOrgSummary] = useState(null);
   const [auditLogs, setAuditLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [timeFilter, setTimeFilter] = useState('all');
-
-  useEffect(() => {
-    loadData();
-  }, []);
+  const [referenceDate] = useState(() => new Date());
 
   const loadData = async () => {
     try {
       setLoading(true);
       setError(null);
-      const [expensesData, eventsData, usersData, summaryData, auditData] = await Promise.all([
+      const [expensesData, _eventsData, _usersData, summaryData, auditData] = await Promise.all([
         expenseService.getAllExpenses(),
         eventService.getAllEvents(),
         userService.getAllUsers(),
@@ -58,8 +51,6 @@ export default function Reports() {
         reportService.getAuditLogs().catch(() => []),
       ]);
       setExpenses(expensesData || []);
-      setEvents(eventsData || []);
-      setUsers(usersData || []);
       setOrgSummary(summaryData);
       setAuditLogs(auditData || []);
     } catch (err) {
@@ -68,6 +59,13 @@ export default function Reports() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      loadData();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
 
   const formatCurrency = (val) => {
     return new Intl.NumberFormat('en-IN', {
@@ -80,31 +78,23 @@ export default function Reports() {
   const filteredExpenses = useMemo(() => {
     const activeOnly = expenses.filter((e) => e.approvalStatus !== 'REJECTED');
     if (timeFilter === 'all') return activeOnly;
-    const now = new Date();
 
     if (timeFilter === 'last30') {
-      const past30 = new Date();
-      past30.setDate(now.getDate() - 30);
+      const past30 = new Date(referenceDate);
+      past30.setDate(referenceDate.getDate() - 30);
       return activeOnly.filter((e) => e.expenseDate && new Date(e.expenseDate) >= past30);
     }
 
     if (timeFilter === 'thisYear') {
-      const startOfYear = new Date(now.getFullYear(), 0, 1);
+      const startOfYear = new Date(referenceDate.getFullYear(), 0, 1);
       return activeOnly.filter((e) => e.expenseDate && new Date(e.expenseDate) >= startOfYear);
     }
 
     return activeOnly;
-  }, [expenses, timeFilter]);
+  }, [expenses, timeFilter, referenceDate]);
 
   const totalSpend = useMemo(() => {
     return filteredExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-  }, [filteredExpenses]);
-
-  const maxExpense = useMemo(() => {
-    if (filteredExpenses.length === 0) return null;
-    return filteredExpenses.reduce((prev, current) =>
-      Number(current.amount) > Number(prev.amount) ? current : prev
-    );
   }, [filteredExpenses]);
 
   const eventBreakdown = useMemo(() => {

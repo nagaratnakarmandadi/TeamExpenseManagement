@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Paperclip, Upload, Trash2, ExternalLink, FileText, Image as ImageIcon, AlertCircle } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Upload, Trash2, ExternalLink, FileText, Image as ImageIcon, AlertCircle } from 'lucide-react';
 import Modal from './Modal';
 import { expenseService } from '../services/expenseService';
 
@@ -9,24 +9,29 @@ export default function ReceiptAttachmentsModal({ isOpen, onClose, expense, onUp
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState(null);
 
-  useEffect(() => {
-    if (isOpen && expense?.id) {
-      fetchAttachments();
-    }
-  }, [isOpen, expense?.id]);
+  const expenseId = expense?.id;
 
-  const fetchAttachments = async () => {
+  const fetchAttachments = useCallback(async () => {
+    if (!expenseId) return;
     try {
       setLoading(true);
       setError(null);
-      const data = await expenseService.getAttachments(expense.id);
+      const data = await expenseService.getAttachments(expenseId);
       setAttachments(data || []);
     } catch (err) {
       setError(err.message || 'Failed to load attachments');
     } finally {
       setLoading(false);
     }
-  };
+  }, [expenseId]);
+
+  useEffect(() => {
+    if (!isOpen || !expenseId) return undefined;
+    const timer = setTimeout(() => {
+      fetchAttachments();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [isOpen, expenseId, fetchAttachments]);
 
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0];

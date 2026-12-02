@@ -75,6 +75,12 @@ export const eventService = {
     return response.data;
   },
 
+  // POST /api/v1/settlements/event/{eventId}/remind
+  sendSettlementReminders: async (eventId) => {
+    const response = await api.post(`/api/v1/settlements/event/${eventId}/remind`);
+    return response.data;
+  },
+
   // POST /api/v1/events/{eventId}/invitations
   sendInvitation: async (eventId, inviteData) => {
     const response = await api.post(`/api/v1/events/${eventId}/invitations`, inviteData);

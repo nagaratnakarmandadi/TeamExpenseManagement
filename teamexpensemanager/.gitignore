@@ -35,3 +35,6 @@ build/
 ### Uploaded Receipts & Local Secrets ###
 uploads/
 .env
+frontend/test-results/
+frontend/playwright-report/
+frontend/.playwright/

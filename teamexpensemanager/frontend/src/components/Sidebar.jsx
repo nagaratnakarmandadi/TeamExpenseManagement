@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import React, { useState } from 'react';
+import { NavLink } from 'react-router-dom';
 import { 
   LayoutDashboard, 
   Users, 
@@ -9,25 +9,16 @@ import {
   Settings, 
   LogOut,
   X,
-  CreditCard,
-  Shield
+  CreditCard
 } from 'lucide-react';
 import { authService } from '../services/authService';
 
 export default function Sidebar({ isOpen, onClose }) {
-  const navigate = useNavigate();
-  const [currentUser, setCurrentUser] = useState(authService.getUser() || {
+  const [currentUser] = useState(() => authService.getUser() || {
     name: 'Admin User',
     email: 'admin@team.io',
     role: 'ADMIN'
   });
-
-  useEffect(() => {
-    const user = authService.getUser();
-    if (user) {
-      setCurrentUser(user);
-    }
-  }, []);
 
   const handleLogout = () => {
     authService.logout();

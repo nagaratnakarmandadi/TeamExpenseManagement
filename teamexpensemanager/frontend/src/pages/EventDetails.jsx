@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -59,6 +59,7 @@ export default function EventDetails() {
   const [invitations, setInvitations] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
   const [showBusinessOptions, setShowBusinessOptions] = useState(false);
+  const [sendingReminders, setSendingReminders] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const [activeTab, setActiveTab] = useState('expenses');
@@ -93,7 +94,7 @@ export default function EventDetails() {
 
   // Add Expense Modal with Splits, Tax/GSTIN & Optional Receipt (Phase 2, 7, 9, 10)
   const [isAddExpenseModalOpen, setIsAddExpenseModalOpen] = useState(false);
-  const [newExpense, setNewExpense] = useState({
+  const [newExpense, setNewExpense] = useState(() => ({
     description: '',
     amount: '',
     category: 'Food',
@@ -104,7 +105,7 @@ export default function EventDetails() {
     invoiceNumber: '',
     isReimbursable: true,
     requireApproval: false,
-  });
+  }));
   const [receiptFile, setReceiptFile] = useState(null);
   const [splitData, setSplitData] = useState({ splitType: 'EQUAL', splits: [], isValid: true, error: null });
   const [expenseFormErrors, setExpenseFormErrors] = useState({});
@@ -135,11 +136,7 @@ export default function EventDetails() {
 
   const [feedback, setFeedback] = useState(null);
 
-  useEffect(() => {
-    loadEventDetails();
-  }, [eventId]);
-
-  const loadEventDetails = async () => {
+  const loadEventDetails = useCallback(async () => {
     try {
       setLoading(true);
       const [eventData, expensesData, usersData, balancesData, suggestedData, historyData, budgetData, inviteData, logsData] = await Promise.all([
@@ -168,7 +165,14 @@ export default function EventDetails() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [eventId]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      loadEventDetails();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [loadEventDetails]);
 
   const showFeedback = (type, message) => {
     setFeedback({ type, message });
@@ -952,23 +956,46 @@ export default function EventDetails() {
               <h3 className="card-title">Smart Debt Simplification & UPI Pay</h3>
               <p className="card-subtitle">Minimized settlement transfers with instant UPI QR code generation</p>
             </div>
-            <button
-              className="btn btn-primary btn-sm"
-              onClick={() => {
-                setSettleForm({
-                  payerId: event.members?.[0]?.id || '',
-                  payeeId: event.members?.[1]?.id || '',
-                  amount: '',
-                  paymentMethod: 'UPI',
-                  transactionRef: '',
-                  notes: '',
-                });
-                setIsSettleModalOpen(true);
-              }}
-            >
-              <ArrowRightLeft size={14} />
-              <span>Custom Settle Up</span>
-            </button>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {suggestedSettlements.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={sendingReminders}
+                  onClick={async () => {
+                    try {
+                      setSendingReminders(true);
+                      const res = await eventService.sendSettlementReminders(eventId);
+                      showFeedback('success', res?.message || 'Settlement reminders dispatched.');
+                    } catch (err) {
+                      showFeedback('danger', err.message || 'Failed to send settlement reminders.');
+                    } finally {
+                      setSendingReminders(false);
+                    }
+                  }}
+                >
+                  <Mail size={14} />
+                  <span>{sendingReminders ? 'Sending...' : 'Send Reminders'}</span>
+                </button>
+              )}
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setSettleForm({
+                    payerId: event.members?.[0]?.id || '',
+                    payeeId: event.members?.[1]?.id || '',
+                    amount: '',
+                    paymentMethod: 'UPI',
+                    transactionRef: '',
+                    notes: '',
+                  });
+                  setIsSettleModalOpen(true);
+                }}
+              >
+                <ArrowRightLeft size={14} />
+                <span>Custom Settle Up</span>
+              </button>
+            </div>
           </div>
           <div className="card-body">
             {suggestedSettlements.length > 0 ? (

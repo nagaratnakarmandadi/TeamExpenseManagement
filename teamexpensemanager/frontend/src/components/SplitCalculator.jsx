@@ -1,62 +1,68 @@
-import React, { useState, useEffect } from 'react';
-import { Users, Percent, DollarSign, CheckCircle2, AlertTriangle } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 
 export default function SplitCalculator({ members = [], totalAmount = 0, onChange }) {
   const [splitType, setSplitType] = useState('EQUAL'); // EQUAL, EXACT, PERCENTAGE
   const [selectedUserIds, setSelectedUserIds] = useState([]);
   const [customAmounts, setCustomAmounts] = useState({}); // userId -> amount
   const [customPercentages, setCustomPercentages] = useState({}); // userId -> percentage
+  const onChangeRef = useRef(onChange);
 
-  // Default select all members when members load
   useEffect(() => {
-    if (members.length > 0 && selectedUserIds.length === 0) {
-      const allIds = members.map((m) => m.id);
-      setSelectedUserIds(allIds);
+    onChangeRef.current = onChange;
+  }, [onChange]);
 
-      // Default equal percentages
-      const equalPct = (100 / members.length).toFixed(2);
-      const initialPctMap = {};
-      members.forEach((m) => {
-        initialPctMap[m.id] = equalPct;
-      });
-      setCustomPercentages(initialPctMap);
+  const effectiveSelectedIds = useMemo(
+    () => (selectedUserIds.length > 0 ? selectedUserIds : members.map((m) => m.id)),
+    [selectedUserIds, members]
+  );
+
+  const effectivePercentages = useMemo(() => {
+    if (Object.keys(customPercentages).length > 0 || members.length === 0) {
+      return customPercentages;
     }
-  }, [members]);
+    const equalPct = (100 / members.length).toFixed(2);
+    const initialPctMap = {};
+    members.forEach((m) => {
+      initialPctMap[m.id] = equalPct;
+    });
+    return initialPctMap;
+  }, [customPercentages, members]);
 
   const numAmount = parseFloat(totalAmount) || 0;
 
   // Toggle user inclusion in equal split
   const toggleUser = (userId) => {
-    if (selectedUserIds.includes(userId)) {
-      if (selectedUserIds.length === 1) return; // Must keep at least one
-      setSelectedUserIds(selectedUserIds.filter((id) => id !== userId));
+    if (effectiveSelectedIds.includes(userId)) {
+      if (effectiveSelectedIds.length === 1) return; // Must keep at least one
+      setSelectedUserIds(effectiveSelectedIds.filter((id) => id !== userId));
     } else {
-      setSelectedUserIds([...selectedUserIds, userId]);
+      setSelectedUserIds([...effectiveSelectedIds, userId]);
     }
   };
 
   // Recalculate and trigger onChange
   useEffect(() => {
+    const emitChange = onChangeRef.current;
     if (members.length === 0) {
-      if (onChange) onChange({ splitType, splits: [], isValid: true, error: null });
+      if (emitChange) emitChange({ splitType, splits: [], isValid: true, error: null });
       return;
     }
 
     if (splitType === 'EQUAL') {
-      const count = selectedUserIds.length;
+      const count = effectiveSelectedIds.length;
       if (count === 0) {
-        if (onChange) onChange({ splitType, splits: [], isValid: false, error: 'Select at least one member' });
+        if (emitChange) emitChange({ splitType, splits: [], isValid: false, error: 'Select at least one member' });
         return;
       }
       const share = (numAmount / count).toFixed(2);
-      const splits = selectedUserIds.map((userId) => ({
+      const splits = effectiveSelectedIds.map((userId) => ({
         userId,
         allocatedAmount: parseFloat(share),
         percentage: parseFloat((100 / count).toFixed(2)),
       }));
 
-      if (onChange) {
-        onChange({ splitType: 'EQUAL', splits, isValid: true, error: null });
+      if (emitChange) {
+        emitChange({ splitType: 'EQUAL', splits, isValid: true, error: null });
       }
     } else if (splitType === 'EXACT') {
       let sum = 0;
@@ -84,8 +90,8 @@ export default function SplitCalculator({ members = [], totalAmount = 0, onChang
         }
       }
 
-      if (onChange) {
-        onChange({
+      if (emitChange) {
+        emitChange({
           splitType: 'EXACT',
           splits,
           isValid: isExactMatch && splits.length > 0,
@@ -97,7 +103,7 @@ export default function SplitCalculator({ members = [], totalAmount = 0, onChang
       let sumPct = 0;
       const splits = [];
       members.forEach((m) => {
-        const pct = parseFloat(customPercentages[m.id]) || 0;
+        const pct = parseFloat(effectivePercentages[m.id]) || 0;
         sumPct += pct;
         if (pct > 0) {
           const val = parseFloat(((numAmount * pct) / 100).toFixed(2));
@@ -119,8 +125,8 @@ export default function SplitCalculator({ members = [], totalAmount = 0, onChang
         }
       }
 
-      if (onChange) {
-        onChange({
+      if (emitChange) {
+        emitChange({
           splitType: 'PERCENTAGE',
           splits,
           isValid: isExact100 && splits.length > 0,
@@ -129,7 +135,7 @@ export default function SplitCalculator({ members = [], totalAmount = 0, onChang
         });
       }
     }
-  }, [splitType, selectedUserIds, customAmounts, customPercentages, numAmount, members]);
+  }, [splitType, effectiveSelectedIds, customAmounts, effectivePercentages, numAmount, members]);
 
   return (
     <div style={{ marginTop: '16px', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', padding: '16px', backgroundColor: '#F8FAFC' }}>

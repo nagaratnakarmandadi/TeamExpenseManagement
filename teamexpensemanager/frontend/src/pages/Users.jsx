@@ -12,8 +12,7 @@ import {
   Shield,
   ShieldAlert,
   ShieldCheck,
-  Eye,
-  Key
+  Eye
 } from 'lucide-react';
 import { userService } from '../services/userService';
 import { authService } from '../services/authService';
@@ -46,10 +45,6 @@ export default function Users() {
   // Notification banners
   const [feedback, setFeedback] = useState(null);
 
-  useEffect(() => {
-    loadUsers();
-  }, []);
-
   const loadUsers = async () => {
     try {
       setLoading(true);
@@ -61,6 +56,13 @@ export default function Users() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      loadUsers();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
 
   const showFeedback = (type, message) => {
     setFeedback({ type, message });

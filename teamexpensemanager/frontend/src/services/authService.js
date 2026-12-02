@@ -44,7 +44,7 @@ export const authService = {
     localStorage.removeItem('auth_token');
     localStorage.removeItem('auth_refresh_token');
     localStorage.removeItem('auth_user');
-    window.location.href = '/login';
+    window.location.hash = '#/login';
   },
 
   // POST /api/auth/logout-all
@@ -53,7 +53,7 @@ export const authService = {
     localStorage.removeItem('auth_token');
     localStorage.removeItem('auth_refresh_token');
     localStorage.removeItem('auth_user');
-    window.location.href = '/login';
+    window.location.hash = '#/login';
   },
 
   // Get current stored user

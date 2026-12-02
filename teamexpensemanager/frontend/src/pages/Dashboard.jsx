@@ -5,9 +5,7 @@ import {
   Receipt, 
   TrendingUp, 
   ArrowUpRight, 
-  AlertCircle,
-  Clock,
-  Layers
+  AlertCircle
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { 
@@ -41,10 +39,9 @@ export default function Dashboard() {
   const [expenses, setExpenses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-
-  useEffect(() => {
-    fetchDashboardData();
-  }, []);
+  const [fallbackMonth] = useState(() =>
+    new Date().toLocaleString('default', { month: 'short', year: '2-digit' })
+  );
 
   const fetchDashboardData = async () => {
     try {
@@ -66,6 +63,13 @@ export default function Dashboard() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchDashboardData();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
 
   // Calculations derived directly from real backend data (exclude REJECTED expenses)
   const activeExpenses = useMemo(() => {
@@ -109,11 +113,10 @@ export default function Dashboard() {
 
     // If empty or single, provide at least the current month
     if (result.length === 0) {
-      const cur = new Date().toLocaleString('default', { month: 'short', year: '2-digit' });
-      return [{ month: cur, total: 0 }];
+      return [{ month: fallbackMonth, total: 0 }];
     }
     return result;
-  }, [activeExpenses]);
+  }, [activeExpenses, fallbackMonth]);
 
   // Category Breakdown Data
   const categoryData = useMemo(() => {
@@ -149,7 +152,7 @@ export default function Dashboard() {
       fullTitle: name,
       amount: eventMap[name],
     }));
-  }, [expenses, events]);
+  }, [activeExpenses, events]);
 
   // Recent 5 expenses
   const recentExpenses = useMemo(() => {
