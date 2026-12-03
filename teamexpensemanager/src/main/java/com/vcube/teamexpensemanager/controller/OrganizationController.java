@@ -16,6 +16,7 @@ import com.vcube.teamexpensemanager.exceptions.BadRequestException;
 import com.vcube.teamexpensemanager.exceptions.ResourceNotFoundException;
 import com.vcube.teamexpensemanager.repository.OrganizationRepository;
 import com.vcube.teamexpensemanager.service.AuthService;
+import com.vcube.teamexpensemanager.service.CurrencyFxService;
 
 import jakarta.validation.Valid;
 
@@ -28,6 +29,9 @@ public class OrganizationController {
 
     @Autowired
     private OrganizationRepository organizationRepository;
+
+    @Autowired
+    private CurrencyFxService currencyFxService;
 
     @GetMapping("/current")
     public ResponseEntity<Organization> getCurrentOrganization() {
@@ -58,6 +62,12 @@ public class OrganizationController {
             org.setGstin(normalized);
         } else {
             org.setGstin(null);
+        }
+
+        if (request.baseCurrency() != null && !request.baseCurrency().isBlank()) {
+            org.setBaseCurrency(currencyFxService.normalizeSupportedCurrency(request.baseCurrency()));
+        } else if (org.getBaseCurrency() == null || org.getBaseCurrency().isBlank()) {
+            org.setBaseCurrency("INR");
         }
 
         return ResponseEntity.ok(organizationRepository.save(org));

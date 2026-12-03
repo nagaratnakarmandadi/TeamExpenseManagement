@@ -37,6 +37,9 @@ public class Organization {
     @Column(length = 20)
     private String gstin;
 
+    @Column(name = "base_currency", nullable = false, length = 3)
+    private String baseCurrency = "INR";
+
     @Column(nullable = false)
     private LocalDateTime createdAt;
 }

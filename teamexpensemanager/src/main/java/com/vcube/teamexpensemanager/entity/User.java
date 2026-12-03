@@ -61,6 +61,12 @@ public class User {
 	@Column(name = "token_version", nullable = false)
 	private int tokenVersion = 0;
 
+	@Column(name = "auth_provider", nullable = false, length = 30)
+	private String authProvider = "LOCAL";
+
+	@Column(name = "provider_subject_id", length = 128)
+	private String providerSubjectId;
+
 	@ManyToOne
 	@JoinColumn(name = "organization_id")
 	private Organization organization;

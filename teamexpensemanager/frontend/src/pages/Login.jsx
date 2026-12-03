@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CreditCard, Eye, EyeOff, ShieldCheck, ArrowRight, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { authService } from '../services/authService';
@@ -21,6 +21,81 @@ export default function Login() {
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [oauthConfig, setOauthConfig] = useState({ googleEnabled: false, googleClientId: '' });
+  const googleBtnRef = useRef(null);
+  const formRef = useRef(formData);
+
+  useEffect(() => {
+    formRef.current = formData;
+  }, [formData]);
+
+  useEffect(() => {
+    const timer = setTimeout(async () => {
+      try {
+        const cfg = await authService.getOAuthConfig();
+        if (cfg) {
+          setOauthConfig(cfg);
+        }
+      } catch {
+        // OAuth config lookup optional
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!oauthConfig.googleEnabled || !oauthConfig.googleClientId || !googleBtnRef.current) {
+      return undefined;
+    }
+
+    const renderButton = () => {
+      if (!window.google?.accounts?.id || !googleBtnRef.current) return;
+      window.google.accounts.id.initialize({
+        client_id: oauthConfig.googleClientId,
+        callback: async (res) => {
+          if (!res?.credential) return;
+          try {
+            setLoading(true);
+            setError(null);
+            const cur = formRef.current;
+            const orgName = cur.workspaceMode === 'create' ? cur.organizationName?.trim() || null : null;
+            const invCode = cur.workspaceMode === 'join' ? cur.inviteCode?.trim() || null : null;
+            await authService.loginWithGoogle(res.credential, orgName, invCode);
+            setSuccess('Google SSO authenticated! Entering workspace...');
+            setTimeout(() => navigate('/', { replace: true }), 250);
+          } catch (err) {
+            setError(err.message || 'Google Sign-In failed.');
+          } finally {
+            setLoading(false);
+          }
+        },
+      });
+      googleBtnRef.current.innerHTML = '';
+      window.google.accounts.id.renderButton(googleBtnRef.current, {
+        theme: 'outline',
+        size: 'large',
+        width: 356,
+        text: 'continue_with',
+      });
+    };
+
+    if (window.google?.accounts?.id) {
+      renderButton();
+      return undefined;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.onload = renderButton;
+    document.body.appendChild(script);
+    return () => {
+      if (script.parentNode) {
+        script.parentNode.removeChild(script);
+      }
+    };
+  }, [oauthConfig.googleEnabled, oauthConfig.googleClientId, navigate]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -345,6 +420,17 @@ export default function Login() {
               <ArrowRight size={16} />
             </button>
           </form>
+
+          {oauthConfig.googleEnabled ? (
+            <div style={{ marginTop: '16px', textAlign: 'center' }}>
+              <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '10px' }}>or continue with SSO</div>
+              <div ref={googleBtnRef} style={{ display: 'flex', justifyContent: 'center' }} />
+            </div>
+          ) : (
+            <div style={{ marginTop: '14px', textAlign: 'center', fontSize: '11px', color: 'var(--text-muted)' }}>
+              Google OAuth2 SSO ready (configure <code>APP_GOOGLE_CLIENT_ID</code> to enable)
+            </div>
+          )}
 
           {/* Demo info note */}
           <div style={{

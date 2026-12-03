@@ -1,0 +1,1 @@
+import{s as e}from"./index.js";var t={getCurrentOrganization:async()=>(await e.get(`/api/v1/organizations/current`)).data,updateCurrentOrganization:async t=>(await e.put(`/api/v1/organizations/current`,t)).data,getCurrencyRates:async(t=`INR`)=>(await e.get(`/api/v1/currencies/rates`,{params:{base:t}})).data};export{t};

@@ -11,12 +11,18 @@ import {
   X,
   Paperclip,
   ThumbsUp,
-  ThumbsDown
+  ThumbsDown,
+  Sparkles,
+  Repeat,
+  Play,
+  Pause
 } from 'lucide-react';
 import { expenseService } from '../services/expenseService';
 import { eventService } from '../services/eventService';
 import { userService } from '../services/userService';
 import { authService } from '../services/authService';
+import { organizationService } from '../services/organizationService';
+import { recurringService } from '../services/recurringService';
 import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Loading from '../components/Loading';
@@ -34,6 +40,22 @@ export default function Expenses() {
   const [expenses, setExpenses] = useState([]);
   const [events, setEvents] = useState([]);
   const [users, setUsers] = useState([]);
+  const [recurringExpenses, setRecurringExpenses] = useState([]);
+  const [viewMode, setViewMode] = useState('expenses');
+  const [currencyRates, setCurrencyRates] = useState({ baseCurrency: 'INR', toBaseRates: { INR: 1 } });
+  const [scanningOcr, setScanningOcr] = useState(false);
+  const [isRecurringModalOpen, setIsRecurringModalOpen] = useState(false);
+  const [recurringForm, setRecurringForm] = useState(() => ({
+    description: '',
+    amount: '',
+    currency: 'INR',
+    category: 'Tech',
+    frequency: 'MONTHLY',
+    nextRunDate: new Date().toISOString().split('T')[0],
+    vendorName: '',
+    eventId: '',
+    userId: '',
+  }));
   const [loading, setLoading] = useState(true);
 
   // Filters
@@ -61,6 +83,7 @@ export default function Expenses() {
     invoiceNumber: '',
     isReimbursable: true,
     requireApproval: false,
+    currency: 'INR',
   }));
   const [receiptFile, setReceiptFile] = useState(null);
   const [showBusinessOptions, setShowBusinessOptions] = useState(false);
@@ -86,14 +109,23 @@ export default function Expenses() {
   const loadAllData = async () => {
     try {
       setLoading(true);
-      const [expensesData, eventsData, usersData] = await Promise.all([
+      const [expensesData, eventsData, usersData, recurringData, orgData] = await Promise.all([
         expenseService.getAllExpenses(),
         eventService.getAllEvents(),
         userService.getAllUsers(),
+        recurringService.getAll().catch(() => []),
+        organizationService.getCurrentOrganization().catch(() => null),
       ]);
+      const baseCurr = orgData?.baseCurrency || 'INR';
+      const ratesData = await organizationService.getCurrencyRates(baseCurr).catch(() => ({
+        baseCurrency: baseCurr,
+        toBaseRates: { [baseCurr]: 1 },
+      }));
       setExpenses(expensesData || []);
       setEvents(eventsData || []);
       setUsers(usersData || []);
+      setRecurringExpenses(recurringData || []);
+      setCurrencyRates(ratesData);
     } catch (err) {
       setFeedback({ type: 'danger', message: err.message || 'Failed to load expense records.' });
     } finally {
@@ -113,10 +145,10 @@ export default function Expenses() {
     setTimeout(() => setFeedback(null), 4500);
   };
 
-  const formatCurrency = (val) => {
+  const formatCurrency = (val, curr = currencyRates.baseCurrency || 'INR') => {
     return new Intl.NumberFormat('en-IN', {
       style: 'currency',
-      currency: 'INR',
+      currency: curr || 'INR',
       maximumFractionDigits: 2,
     }).format(val || 0);
   };
@@ -144,10 +176,11 @@ export default function Expenses() {
       invoiceNumber: '',
       isReimbursable: true,
       requireApproval: false,
+      currency: currencyRates.baseCurrency || 'INR',
     });
     setFormErrors({});
     setIsModalOpen(true);
-  }, [events, users, isCorporateEvent]);
+  }, [events, users, isCorporateEvent, currencyRates.baseCurrency]);
 
   useEffect(() => {
     if (!location.state?.openCreateModal || loading || events.length === 0) return undefined;
@@ -166,7 +199,7 @@ export default function Expenses() {
     );
     setFormData({
       description: expense.description || '',
-      amount: expense.amount || '',
+      amount: expense.originalAmount || expense.amount || '',
       category: expense.category || 'Food',
       expenseDate: expense.expenseDate || new Date().toISOString().split('T')[0],
       eventId: expense.event?.id || '',
@@ -176,6 +209,7 @@ export default function Expenses() {
       invoiceNumber: expense.invoiceNumber || '',
       isReimbursable: expense.isReimbursable !== false,
       requireApproval: expense.approvalStatus === 'PENDING',
+      currency: expense.currency || currencyRates.baseCurrency || 'INR',
     });
     setFormErrors({});
     setIsModalOpen(true);
@@ -215,6 +249,7 @@ export default function Expenses() {
       invoiceNumber: formData.invoiceNumber.trim() || null,
       isReimbursable: formData.isReimbursable,
       requireApproval: formData.requireApproval,
+      currency: formData.currency || currencyRates.baseCurrency || 'INR',
     };
 
     try {
@@ -292,6 +327,69 @@ export default function Expenses() {
     }
   };
 
+  const handleScanReceiptOcr = async (file) => {
+    if (!file) return;
+    if (file.type !== 'text/plain') {
+      setReceiptFile(file);
+    }
+    try {
+      setScanningOcr(true);
+      const parsed = await expenseService.parseReceiptOcr(file);
+      if (parsed) {
+        setShowBusinessOptions(true);
+        setFormData((prev) => ({
+          ...prev,
+          description: prev.description || (parsed.vendorName ? `${parsed.vendorName} Receipt` : prev.description),
+          amount: parsed.amount != null ? String(parsed.amount) : prev.amount,
+          currency: parsed.currency || prev.currency,
+          category: parsed.suggestedCategory && CATEGORIES.includes(parsed.suggestedCategory) ? parsed.suggestedCategory : prev.category,
+          expenseDate: parsed.expenseDate || prev.expenseDate,
+          vendorName: parsed.vendorName || prev.vendorName,
+          gstin: parsed.gstin || prev.gstin,
+          invoiceNumber: parsed.invoiceNumber || prev.invoiceNumber,
+        }));
+        showFeedback('success', `OCR parsed receipt (${parsed.engine}). Review extracted fields before saving.`);
+      }
+    } catch (err) {
+      showFeedback('danger', err.message || 'Receipt OCR scan failed.');
+    } finally {
+      setScanningOcr(false);
+    }
+  };
+
+  const handleCreateRecurring = async (e) => {
+    e.preventDefault();
+    if (!recurringForm.description.trim() || !recurringForm.amount || !recurringForm.eventId || !recurringForm.userId) {
+      showFeedback('danger', 'Fill description, amount, event, and paying member.');
+      return;
+    }
+    try {
+      setIsSubmitting(true);
+      await recurringService.create({
+        description: recurringForm.description.trim(),
+        amount: Number(recurringForm.amount),
+        currency: recurringForm.currency || currencyRates.baseCurrency || 'INR',
+        category: recurringForm.category,
+        frequency: recurringForm.frequency,
+        nextRunDate: recurringForm.nextRunDate,
+        vendorName: recurringForm.vendorName.trim() || null,
+        eventId: Number(recurringForm.eventId),
+        userId: Number(recurringForm.userId),
+      });
+      setIsRecurringModalOpen(false);
+      showFeedback('success', `Scheduled ${recurringForm.frequency.toLowerCase()} recurring expense.`);
+      await loadAllData();
+    } catch (err) {
+      showFeedback('danger', err.message || 'Failed to schedule recurring expense.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const baseCurr = currencyRates.baseCurrency || 'INR';
+  const activeFxRate = Number(currencyRates.toBaseRates?.[formData.currency || baseCurr] || 1);
+  const convertedPreviewAmount = (Number(formData.amount) || 0) * activeFxRate;
+
   const filteredExpenses = useMemo(() => {
     return expenses.filter((item) => {
       if (searchTerm.trim()) {
@@ -330,7 +428,37 @@ export default function Expenses() {
           <p>Track expenses, flexible splits, GST invoices, receipt uploads, and approval status</p>
         </div>
 
-        <div className="page-actions">
+        <div className="page-actions" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setViewMode(viewMode === 'expenses' ? 'recurring' : 'expenses')}
+          >
+            <Repeat size={16} />
+            <span>{viewMode === 'expenses' ? `Recurring (${recurringExpenses.length})` : 'Back to Expenses'}</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={events.length === 0 || users.length === 0}
+            onClick={() => {
+              setRecurringForm({
+                description: '',
+                amount: '',
+                currency: baseCurr,
+                category: 'Tech',
+                frequency: 'MONTHLY',
+                nextRunDate: new Date().toISOString().split('T')[0],
+                vendorName: '',
+                eventId: events[0]?.id || '',
+                userId: users[0]?.id || '',
+              });
+              setIsRecurringModalOpen(true);
+            }}
+          >
+            <Plus size={16} />
+            <span>Schedule Recurring</span>
+          </button>
           <button
             className="btn btn-primary"
             onClick={openAddModal}
@@ -426,9 +554,105 @@ export default function Expenses() {
         </div>
       </div>
 
-      {/* Expenses Table */}
+      {/* Expenses Table or Recurring Schedules */}
       {loading ? (
         <Loading message="Loading expenses..." />
+      ) : viewMode === 'recurring' ? (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">Recurring Team Expenses & Subscriptions</h3>
+              <p className="card-subtitle">Automated schedules generate expenses on next due date (@Scheduled cron)</p>
+            </div>
+          </div>
+          {recurringExpenses.length > 0 ? (
+            <div className="table-container" style={{ border: 'none', boxShadow: 'none' }}>
+              <table className="custom-table">
+                <thead>
+                  <tr>
+                    <th>Description</th>
+                    <th>Event</th>
+                    <th>Paid By</th>
+                    <th>Frequency</th>
+                    <th>Next Due</th>
+                    <th>Status</th>
+                    <th style={{ textAlign: 'right' }}>Amount</th>
+                    <th style={{ textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recurringExpenses.map((rec) => (
+                    <tr key={rec.id}>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{rec.description}</div>
+                        <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{rec.category}{rec.vendorName ? ` • ${rec.vendorName}` : ''}</div>
+                      </td>
+                      <td>{rec.event?.eventName || '—'}</td>
+                      <td>{rec.paidBy?.name || '—'}</td>
+                      <td><span className="badge badge-primary">{rec.frequency}</span></td>
+                      <td>{rec.nextRunDate}</td>
+                      <td>
+                        <span className={`badge ${rec.active ? 'badge-success' : 'badge-warning'}`}>
+                          {rec.active ? 'ACTIVE' : 'PAUSED'}
+                        </span>
+                      </td>
+                      <td style={{ textAlign: 'right', fontWeight: 700 }}>{rec.amount} {rec.currency}</td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div style={{ display: 'inline-flex', gap: '6px' }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            title="Run Occurrence Now"
+                            onClick={async () => {
+                              try {
+                                await recurringService.runNow(rec.id);
+                                showFeedback('success', `Generated expense from "${rec.description}".`);
+                                await loadAllData();
+                              } catch (err) {
+                                showFeedback('danger', err.message || 'Failed to execute recurring expense.');
+                              }
+                            }}
+                          >
+                            <Play size={13} />
+                            <span>Run</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            title={rec.active ? 'Pause schedule' : 'Resume schedule'}
+                            onClick={async () => {
+                              await recurringService.toggle(rec.id);
+                              await loadAllData();
+                            }}
+                          >
+                            {rec.active ? <Pause size={14} /> : <Play size={14} />}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-icon danger"
+                            title="Delete Schedule"
+                            onClick={async () => {
+                              await recurringService.remove(rec.id);
+                              await loadAllData();
+                            }}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="empty-state">
+              <div className="empty-icon"><Repeat size={28} /></div>
+              <h3 className="empty-title">No recurring expenses scheduled</h3>
+              <p className="empty-desc">Automate recurring SaaS, cloud hosting, or rent bills on a daily, weekly, monthly, or yearly cadence.</p>
+            </div>
+          )}
+        </div>
       ) : filteredExpenses.length > 0 ? (
         <div className="table-container">
           <table className="custom-table">
@@ -537,7 +761,12 @@ export default function Expenses() {
                     </td>
                     <td style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{exp.expenseDate}</td>
                     <td style={{ textAlign: 'right', fontWeight: 700, fontSize: '15px', color: 'var(--text-primary)' }}>
-                      {formatCurrency(exp.amount)}
+                      <div>{formatCurrency(exp.amount)}</div>
+                      {exp.currency && exp.currency !== baseCurr && exp.originalAmount != null && (
+                        <div style={{ fontSize: '11px', fontWeight: 500, color: 'var(--text-secondary)' }}>
+                          ({exp.originalAmount} {exp.currency})
+                        </div>
+                      )}
                     </td>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
@@ -590,6 +819,37 @@ export default function Expenses() {
         }
       >
         <form onSubmit={handleSubmit}>
+          {/* Receipt OCR Auto-Fill Bar */}
+          {!isEditing && (
+            <div style={{
+              marginBottom: '14px',
+              padding: '10px 12px',
+              backgroundColor: '#EEF2FF',
+              border: '1px dashed #818CF8',
+              borderRadius: '8px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+              flexWrap: 'wrap',
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: 'var(--primary)', fontWeight: 600 }}>
+                <Sparkles size={15} />
+                <span>{scanningOcr ? 'Scanning receipt with OCR...' : 'Auto-fill fields from Receipt (PDF, PNG, JPG, TXT)'}</span>
+              </div>
+              <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer', margin: 0 }}>
+                <span>{scanningOcr ? 'Parsing...' : 'Scan Receipt'}</span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,text/plain"
+                  disabled={scanningOcr}
+                  onChange={(e) => handleScanReceiptOcr(e.target.files?.[0] || null)}
+                  style={{ display: 'none' }}
+                />
+              </label>
+            </div>
+          )}
+
           <div className="form-group">
             <label className="form-label">Description <span className="req">*</span></label>
             <input
@@ -608,19 +868,36 @@ export default function Expenses() {
 
           <div className="form-row">
             <div className="form-group">
-              <label className="form-label">Amount (INR) <span className="req">*</span></label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                className={`form-control ${formErrors.amount ? 'error' : ''}`}
-                placeholder="0.00"
-                value={formData.amount}
-                onChange={(e) => {
-                  setFormData({ ...formData, amount: e.target.value });
-                  if (formErrors.amount) setFormErrors({ ...formErrors, amount: null });
-                }}
-              />
+              <label className="form-label">Amount & Currency <span className="req">*</span></label>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <select
+                  className="form-control"
+                  style={{ width: '96px', flexShrink: 0 }}
+                  value={formData.currency || baseCurr}
+                  onChange={(e) => setFormData({ ...formData, currency: e.target.value })}
+                >
+                  {Object.keys(currencyRates.toBaseRates || { [baseCurr]: 1 }).map((curr) => (
+                    <option key={curr} value={curr}>{curr}</option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  className={`form-control ${formErrors.amount ? 'error' : ''}`}
+                  placeholder="0.00"
+                  value={formData.amount}
+                  onChange={(e) => {
+                    setFormData({ ...formData, amount: e.target.value });
+                    if (formErrors.amount) setFormErrors({ ...formErrors, amount: null });
+                  }}
+                />
+              </div>
+              {(formData.currency || baseCurr) !== baseCurr && Number(formData.amount) > 0 && (
+                <div style={{ fontSize: '11px', color: 'var(--primary)', marginTop: '4px' }}>
+                  Normalized to {baseCurr}: <strong>{formatCurrency(convertedPreviewAmount, baseCurr)}</strong> (FX: {activeFxRate})
+                </div>
+              )}
               {formErrors.amount && <div className="form-error">{formErrors.amount}</div>}
             </div>
 
@@ -762,7 +1039,7 @@ export default function Expenses() {
                 const selectedEv = events.find((ev) => String(ev.id) === String(formData.eventId));
                 return selectedEv?.members && selectedEv.members.length > 0 ? selectedEv.members : users;
               })()}
-              totalAmount={formData.amount}
+              totalAmount={convertedPreviewAmount}
               onChange={(calculated) => setSplitData(calculated)}
             />
           )}
@@ -824,6 +1101,119 @@ export default function Expenses() {
         isDanger={true}
         isLoading={isDeleting}
       />
+
+      {/* Schedule Recurring Expense Modal */}
+      <Modal
+        isOpen={isRecurringModalOpen}
+        onClose={() => !isSubmitting && setIsRecurringModalOpen(false)}
+        title="Schedule Recurring Team Expense"
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setIsRecurringModalOpen(false)} disabled={isSubmitting}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" onClick={handleCreateRecurring} disabled={isSubmitting}>
+              {isSubmitting ? 'Scheduling...' : 'Create Schedule'}
+            </button>
+          </>
+        }
+      >
+        <form onSubmit={handleCreateRecurring}>
+          <div className="form-group">
+            <label className="form-label">Description <span className="req">*</span></label>
+            <input
+              type="text"
+              className="form-control"
+              placeholder="e.g. AWS Cloud Hosting / Office Rent"
+              value={recurringForm.description}
+              onChange={(e) => setRecurringForm({ ...recurringForm, description: e.target.value })}
+            />
+          </div>
+          <div className="form-row">
+            <div className="form-group">
+              <label className="form-label">Amount & Currency <span className="req">*</span></label>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <select
+                  className="form-control"
+                  style={{ width: '96px', flexShrink: 0 }}
+                  value={recurringForm.currency}
+                  onChange={(e) => setRecurringForm({ ...recurringForm, currency: e.target.value })}
+                >
+                  {Object.keys(currencyRates.toBaseRates || { [baseCurr]: 1 }).map((curr) => (
+                    <option key={curr} value={curr}>{curr}</option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  className="form-control"
+                  value={recurringForm.amount}
+                  onChange={(e) => setRecurringForm({ ...recurringForm, amount: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Frequency <span className="req">*</span></label>
+              <select
+                className="form-control"
+                value={recurringForm.frequency}
+                onChange={(e) => setRecurringForm({ ...recurringForm, frequency: e.target.value })}
+              >
+                <option value="DAILY">Daily</option>
+                <option value="WEEKLY">Weekly</option>
+                <option value="MONTHLY">Monthly</option>
+                <option value="YEARLY">Yearly</option>
+              </select>
+            </div>
+          </div>
+          <div className="form-row">
+            <div className="form-group">
+              <label className="form-label">Event <span className="req">*</span></label>
+              <select
+                className="form-control"
+                value={recurringForm.eventId}
+                onChange={(e) => setRecurringForm({ ...recurringForm, eventId: e.target.value })}
+              >
+                <option value="">-- Choose Event --</option>
+                {events.map((ev) => <option key={ev.id} value={ev.id}>{ev.eventName}</option>)}
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Paid By <span className="req">*</span></label>
+              <select
+                className="form-control"
+                value={recurringForm.userId}
+                onChange={(e) => setRecurringForm({ ...recurringForm, userId: e.target.value })}
+              >
+                <option value="">-- Select Member --</option>
+                {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+              </select>
+            </div>
+          </div>
+          <div className="form-row">
+            <div className="form-group">
+              <label className="form-label">Category</label>
+              <select
+                className="form-control"
+                value={recurringForm.category}
+                onChange={(e) => setRecurringForm({ ...recurringForm, category: e.target.value })}
+              >
+                {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Next Due Date</label>
+              <input
+                type="date"
+                className="form-control"
+                value={recurringForm.nextRunDate}
+                onChange={(e) => setRecurringForm({ ...recurringForm, nextRunDate: e.target.value })}
+              />
+            </div>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

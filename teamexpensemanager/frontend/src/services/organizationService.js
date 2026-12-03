@@ -12,4 +12,10 @@ export const organizationService = {
     const response = await api.put('/api/v1/organizations/current', orgData);
     return response.data;
   },
+
+  // GET /api/v1/currencies/rates
+  getCurrencyRates: async (base = 'INR') => {
+    const response = await api.get('/api/v1/currencies/rates', { params: { base } });
+    return response.data;
+  },
 };

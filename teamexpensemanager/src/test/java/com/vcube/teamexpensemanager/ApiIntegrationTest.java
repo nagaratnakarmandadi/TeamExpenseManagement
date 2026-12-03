@@ -576,4 +576,110 @@ class ApiIntegrationTest {
                         .header("Authorization", "Bearer " + accessToken2))
                 .andExpect(status().isUnauthorized());
     }
+
+    @Test
+    void multiCurrencyFx_recurringExpenses_receiptOcrAndGoogleSsoConfig() throws Exception {
+        MvcResult reg = mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"V3 Admin","email":"v3admin@studio.io","password":"password123","organizationName":"V3 Global Studio"}
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        String token = JsonPath.read(reg.getResponse().getContentAsString(), "$.token");
+        Number userId = JsonPath.read(reg.getResponse().getContentAsString(), "$.id");
+
+        // 1. Verify Google OAuth config endpoint is public & invalid Google token returns 401
+        mockMvc.perform(get("/api/auth/oauth/config"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.googleEnabled").value(false));
+
+        mockMvc.perform(post("/api/auth/oauth/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"idToken":"invalid-token-for-ci"}
+                                """))
+                .andExpect(status().isUnauthorized());
+
+        // 2. Verify FX rates endpoint
+        mockMvc.perform(get("/api/v1/currencies/rates?base=INR")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.baseCurrency").value("INR"))
+                .andExpect(jsonPath("$.toBaseRates.USD").value(84.5));
+
+        // 3. Create event and record a USD expense -> automatically normalized to INR (100 USD = 8450 INR)
+        MvcResult evRes = mockMvc.perform(post("/api/v1/events")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"eventName":"Global Summit","location":"London","eventType":"OFFSITE","budget":50000}
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+        Number eventId = JsonPath.read(evRes.getResponse().getContentAsString(), "$.id");
+
+        mockMvc.perform(post("/api/expenses")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "description":"AWS Cloud Seats",
+                                  "amount":100.00,
+                                  "currency":"USD",
+                                  "category":"Tech",
+                                  "expenseDate":"2026-12-02",
+                                  "eventId":%d,
+                                  "userId":%d,
+                                  "splitType":"EQUAL"
+                                }
+                                """.formatted(eventId.longValue(), userId.longValue())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.currency").value("USD"))
+                .andExpect(jsonPath("$.originalAmount").value(100.00))
+                .andExpect(jsonPath("$.amount").value(8450.00));
+
+        // 4. Schedule recurring monthly expense & trigger immediate run
+        MvcResult recRes = mockMvc.perform(post("/api/v1/recurring-expenses")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "description":"Figma Team Plan",
+                                  "amount":20.00,
+                                  "currency":"USD",
+                                  "category":"Tech",
+                                  "frequency":"MONTHLY",
+                                  "eventId":%d,
+                                  "userId":%d
+                                }
+                                """.formatted(eventId.longValue(), userId.longValue())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.frequency").value("MONTHLY"))
+                .andReturn();
+        Number recurringId = JsonPath.read(recRes.getResponse().getContentAsString(), "$.id");
+
+        mockMvc.perform(post("/api/v1/recurring-expenses/" + recurringId + "/run-now")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.description").value("Figma Team Plan"))
+                .andExpect(jsonPath("$.amount").value(1690.00));
+
+        // 5. Receipt OCR parse endpoint
+        MockMultipartFile receipt = new MockMultipartFile(
+                "file",
+                "aws_invoice.txt",
+                MediaType.TEXT_PLAIN_VALUE,
+                "Amazon Web Services\nGSTIN: 29ABCDE1234F1Z5\nInvoice No: INV-7721\nGrand Total: USD 50.00\n"
+                        .getBytes(StandardCharsets.UTF_8));
+        mockMvc.perform(multipart("/api/expenses/ocr-parse")
+                        .file(receipt)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.gstin").value("29ABCDE1234F1Z5"))
+                .andExpect(jsonPath("$.invoiceNumber").value("INV-7721"))
+                .andExpect(jsonPath("$.amount").value(50.00))
+                .andExpect(jsonPath("$.currency").value("USD"));
+    }
 }

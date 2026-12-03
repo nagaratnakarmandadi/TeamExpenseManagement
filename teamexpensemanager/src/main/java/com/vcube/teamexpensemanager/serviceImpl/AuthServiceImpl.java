@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.vcube.teamexpensemanager.dto.AuthResponse;
 import com.vcube.teamexpensemanager.dto.ChangePasswordRequest;
+import com.vcube.teamexpensemanager.dto.GoogleOAuthRequest;
 import com.vcube.teamexpensemanager.dto.LoginRequest;
 import com.vcube.teamexpensemanager.dto.RefreshTokenRequest;
 import com.vcube.teamexpensemanager.dto.RegisterRequest;
@@ -33,6 +34,7 @@ import com.vcube.teamexpensemanager.exceptions.ResourceNotFoundException;
 import com.vcube.teamexpensemanager.repository.OrganizationRepository;
 import com.vcube.teamexpensemanager.repository.RefreshTokenRepository;
 import com.vcube.teamexpensemanager.repository.UserRepository;
+import com.vcube.teamexpensemanager.security.GoogleTokenVerifier;
 import com.vcube.teamexpensemanager.security.JwtTokenProvider;
 import com.vcube.teamexpensemanager.service.AuthService;
 
@@ -56,6 +58,9 @@ public class AuthServiceImpl implements AuthService {
 
     @Autowired
     private JwtTokenProvider tokenProvider;
+
+    @Autowired
+    private GoogleTokenVerifier googleTokenVerifier;
 
     @Value("${app.jwt.refresh-expiration-ms:604800000}")
     private long refreshExpirationMs = 604_800_000L;
@@ -127,6 +132,61 @@ public class AuthServiceImpl implements AuthService {
         if (user.getOrganization() == null) {
             user.setOrganization(getOrCreateDefaultOrganization());
             userRepository.save(user);
+        }
+
+        return buildAuthResponse(user, mintRefreshToken(user));
+    }
+
+    @Override
+    public AuthResponse loginWithGoogle(GoogleOAuthRequest request) {
+        GoogleTokenVerifier.GoogleTokenPayload payload = googleTokenVerifier.verify(request.idToken());
+        String email = payload.email().trim().toLowerCase(Locale.ROOT);
+
+        User user = userRepository.findByEmail(email).orElse(null);
+        if (user == null) {
+            user = new User();
+            user.setEmail(email);
+            user.setName(payload.name());
+            user.setAuthProvider("GOOGLE");
+            user.setProviderSubjectId(payload.subject());
+
+            Organization targetOrg;
+            Role assignedRole;
+            if (request.organizationName() != null && !request.organizationName().isBlank()) {
+                targetOrg = createOrganization(request.organizationName().trim());
+                assignedRole = Role.ADMIN;
+            } else if (request.inviteCode() != null && !request.inviteCode().isBlank()) {
+                targetOrg = organizationRepository.findByInviteCodeIgnoreCase(request.inviteCode().trim())
+                        .orElseThrow(() -> new BadRequestException("Invalid workspace invite code"));
+                assignedRole = Role.MEMBER;
+            } else {
+                targetOrg = getOrCreateDefaultOrganization();
+                assignedRole = Role.MEMBER;
+            }
+            user.setOrganization(targetOrg);
+            user.setRole(assignedRole);
+            user = userRepository.save(user);
+        } else {
+            boolean dirty = false;
+            if (!"GOOGLE".equalsIgnoreCase(user.getAuthProvider())) {
+                user.setAuthProvider("GOOGLE");
+                dirty = true;
+            }
+            if (user.getProviderSubjectId() == null || !user.getProviderSubjectId().equals(payload.subject())) {
+                user.setProviderSubjectId(payload.subject());
+                dirty = true;
+            }
+            if (user.getOrganization() == null) {
+                user.setOrganization(getOrCreateDefaultOrganization());
+                dirty = true;
+            }
+            if (user.getRole() == null) {
+                user.setRole(Role.MEMBER);
+                dirty = true;
+            }
+            if (dirty) {
+                user = userRepository.save(user);
+            }
         }
 
         return buildAuthResponse(user, mintRefreshToken(user));

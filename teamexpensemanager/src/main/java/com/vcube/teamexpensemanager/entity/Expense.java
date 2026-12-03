@@ -44,6 +44,15 @@ public class Expense {
 	@Column(nullable = false, precision = 10, scale = 2)
 	private BigDecimal amount;
 
+	@Column(name = "currency", nullable = false, length = 3)
+	private String currency = "INR";
+
+	@Column(name = "original_amount", precision = 10, scale = 2)
+	private BigDecimal originalAmount;
+
+	@Column(name = "exchange_rate", precision = 12, scale = 6)
+	private BigDecimal exchangeRate;
+
 	@Column(nullable = false)
 	private String category;
 

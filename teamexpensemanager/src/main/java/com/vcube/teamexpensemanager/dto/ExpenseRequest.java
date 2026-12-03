@@ -42,6 +42,27 @@ public record ExpenseRequest(
 
         Boolean isReimbursable,
 
-        Boolean requireApproval
+        Boolean requireApproval,
+
+        String currency,
+
+        BigDecimal exchangeRate
 ) {
+    public ExpenseRequest(
+            String description,
+            BigDecimal amount,
+            String category,
+            LocalDate expenseDate,
+            Long eventId,
+            Long userId,
+            SplitType splitType,
+            List<ExpenseSplitRequest> splits,
+            String vendorName,
+            String gstin,
+            String invoiceNumber,
+            Boolean isReimbursable,
+            Boolean requireApproval) {
+        this(description, amount, category, expenseDate, eventId, userId, splitType, splits,
+                vendorName, gstin, invoiceNumber, isReimbursable, requireApproval, null, null);
+    }
 }

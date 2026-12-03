@@ -28,7 +28,8 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
     private static final Set<String> PROTECTED_PATHS = Set.of(
             "/api/auth/login",
             "/api/auth/register",
-            "/api/auth/refresh"
+            "/api/auth/refresh",
+            "/api/auth/oauth/google"
     );
 
     private static final int MAX_TRACKED_KEYS = 10_000;

@@ -23,10 +23,12 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.vcube.teamexpensemanager.dto.ExpenseApprovalRequest;
 import com.vcube.teamexpensemanager.dto.ExpenseRequest;
+import com.vcube.teamexpensemanager.dto.ReceiptOcrResultDTO;
 import com.vcube.teamexpensemanager.entity.Expense;
 import com.vcube.teamexpensemanager.entity.ExpenseAttachment;
 import com.vcube.teamexpensemanager.service.AttachmentService;
 import com.vcube.teamexpensemanager.service.ExpenseService;
+import com.vcube.teamexpensemanager.service.ReceiptOcrService;
 
 import jakarta.validation.Valid;
 
@@ -39,6 +41,14 @@ public class ExpenseController {
 
 	@Autowired
 	private AttachmentService attachmentService;
+
+	@Autowired
+	private ReceiptOcrService receiptOcrService;
+
+	@PostMapping(value = "/ocr-parse", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+	public ResponseEntity<ReceiptOcrResultDTO> parseReceiptOcr(@RequestParam("file") MultipartFile file) {
+		return ResponseEntity.ok(receiptOcrService.parseReceipt(file));
+	}
 
 	@PostMapping
 	@PreAuthorize("@accessControlService.canAccessEvent(#request.eventId())")

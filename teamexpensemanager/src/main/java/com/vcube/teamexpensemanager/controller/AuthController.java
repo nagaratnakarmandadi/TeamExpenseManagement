@@ -3,6 +3,7 @@ package com.vcube.teamexpensemanager.controller;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.vcube.teamexpensemanager.dto.AuthResponse;
 import com.vcube.teamexpensemanager.dto.ChangePasswordRequest;
+import com.vcube.teamexpensemanager.dto.GoogleOAuthRequest;
 import com.vcube.teamexpensemanager.dto.LoginRequest;
 import com.vcube.teamexpensemanager.dto.RefreshTokenRequest;
 import com.vcube.teamexpensemanager.dto.RegisterRequest;
@@ -27,6 +29,9 @@ public class AuthController {
     @Autowired
     private AuthService authService;
 
+    @Value("${app.oauth.google.client-id:}")
+    private String googleClientId;
+
     @PostMapping("/register")
     public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request) {
         AuthResponse response = authService.register(request);
@@ -37,6 +42,20 @@ public class AuthController {
     public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
         AuthResponse response = authService.login(request);
         return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/oauth/config")
+    public ResponseEntity<Map<String, Object>> oauthConfig() {
+        boolean googleEnabled = googleClientId != null && !googleClientId.isBlank();
+        return ResponseEntity.ok(Map.of(
+                "googleEnabled", googleEnabled,
+                "googleClientId", googleEnabled ? googleClientId.trim() : ""
+        ));
+    }
+
+    @PostMapping("/oauth/google")
+    public ResponseEntity<AuthResponse> loginWithGoogle(@Valid @RequestBody GoogleOAuthRequest request) {
+        return ResponseEntity.ok(authService.loginWithGoogle(request));
     }
 
     @PostMapping("/refresh")

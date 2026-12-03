@@ -31,6 +31,7 @@ import com.vcube.teamexpensemanager.repository.ExpenseRepository;
 import com.vcube.teamexpensemanager.repository.UserRepository;
 import com.vcube.teamexpensemanager.security.AccessControlService;
 import com.vcube.teamexpensemanager.service.AuditService;
+import com.vcube.teamexpensemanager.service.CurrencyFxService;
 import com.vcube.teamexpensemanager.service.ExpenseService;
 import com.vcube.teamexpensemanager.service.NotificationEmailService;
 
@@ -57,6 +58,9 @@ public class ExpenseServiceImpl implements ExpenseService {
 
 	@Autowired(required = false)
 	private NotificationEmailService notificationEmailService;
+
+	@Autowired(required = false)
+	private CurrencyFxService currencyFxService;
 
 	@Override
 	public Expense createExpense(ExpenseRequest request) {
@@ -210,7 +214,33 @@ public class ExpenseServiceImpl implements ExpenseService {
 
 	private void applyExpenseMetadata(Expense expense, ExpenseRequest request, Event event, User paidByUser) {
 		expense.setDescription(request.description().trim());
-		expense.setAmount(request.amount().setScale(2, RoundingMode.HALF_UP));
+
+		String baseCurrency = event.getOrganization() != null && event.getOrganization().getBaseCurrency() != null
+				? event.getOrganization().getBaseCurrency().trim().toUpperCase()
+				: "INR";
+		String srcCurrency = request.currency() != null && !request.currency().isBlank()
+				? (currencyFxService != null
+						? currencyFxService.normalizeSupportedCurrency(request.currency())
+						: request.currency().trim().toUpperCase())
+				: baseCurrency;
+
+		BigDecimal originalAmount = request.amount().setScale(2, RoundingMode.HALF_UP);
+		BigDecimal fxRate;
+		if (srcCurrency.equals(baseCurrency)) {
+			fxRate = BigDecimal.ONE.setScale(6, RoundingMode.HALF_UP);
+		} else if (request.exchangeRate() != null && request.exchangeRate().compareTo(BigDecimal.ZERO) > 0) {
+			fxRate = request.exchangeRate().setScale(6, RoundingMode.HALF_UP);
+		} else if (currencyFxService != null) {
+			fxRate = currencyFxService.getRate(srcCurrency, baseCurrency);
+		} else {
+			fxRate = BigDecimal.ONE.setScale(6, RoundingMode.HALF_UP);
+		}
+		BigDecimal normalizedAmount = originalAmount.multiply(fxRate).setScale(2, RoundingMode.HALF_UP);
+
+		expense.setCurrency(srcCurrency);
+		expense.setOriginalAmount(originalAmount);
+		expense.setExchangeRate(fxRate);
+		expense.setAmount(normalizedAmount);
 		expense.setCategory(request.category().trim());
 		expense.setExpenseDate(request.expenseDate());
 		expense.setEvent(event);

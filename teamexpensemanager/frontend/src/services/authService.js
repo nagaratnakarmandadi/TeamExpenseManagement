@@ -89,4 +89,27 @@ export const authService = {
     const response = await api.post('/api/auth/change-password', { currentPassword, newPassword });
     return response.data;
   },
+
+  // GET /api/auth/oauth/config
+  getOAuthConfig: async () => {
+    const response = await api.get('/api/auth/oauth/config');
+    return response.data;
+  },
+
+  // POST /api/auth/oauth/google
+  loginWithGoogle: async (idToken, organizationName = null, inviteCode = null) => {
+    const response = await api.post('/api/auth/oauth/google', {
+      idToken,
+      organizationName,
+      inviteCode,
+    });
+    if (response.data?.token) {
+      localStorage.setItem('auth_token', response.data.token);
+      if (response.data.refreshToken) {
+        localStorage.setItem('auth_refresh_token', response.data.refreshToken);
+      }
+      localStorage.setItem('auth_user', JSON.stringify(response.data));
+    }
+    return response.data;
+  },
 };

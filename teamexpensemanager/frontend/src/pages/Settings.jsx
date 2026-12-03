@@ -42,7 +42,7 @@ export default function Settings() {
   // Organization / Workspace Card
   const currentUser = authService.getUser();
   const isAdmin = currentUser?.role === 'ADMIN';
-  const [orgForm, setOrgForm] = useState({ name: '', slug: '', inviteCode: '', gstin: '' });
+  const [orgForm, setOrgForm] = useState({ name: '', slug: '', inviteCode: '', gstin: '', baseCurrency: 'INR' });
   const [savingOrg, setSavingOrg] = useState(false);
   const [orgFeedback, setOrgFeedback] = useState(null);
 
@@ -147,6 +147,7 @@ export default function Settings() {
         slug: org.slug || '',
         inviteCode: org.inviteCode || '',
         gstin: org.gstin || '',
+        baseCurrency: org.baseCurrency || 'INR',
       });
     } catch {
       // ignore
@@ -174,6 +175,7 @@ export default function Settings() {
       const updated = await organizationService.updateCurrentOrganization({
         name: orgForm.name.trim(),
         gstin: orgForm.gstin.trim() || null,
+        baseCurrency: orgForm.baseCurrency || 'INR',
       });
       const stored = localStorage.getItem('auth_user');
       if (stored) {
@@ -265,6 +267,20 @@ export default function Settings() {
                   disabled={!isAdmin}
                   onChange={(e) => setOrgForm({ ...orgForm, gstin: e.target.value.toUpperCase() })}
                 />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Base Workspace Currency</label>
+                <select
+                  className="form-control"
+                  value={orgForm.baseCurrency}
+                  disabled={!isAdmin}
+                  onChange={(e) => setOrgForm({ ...orgForm, baseCurrency: e.target.value })}
+                >
+                  {['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD', 'AUD', 'CAD', 'JPY'].map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
               </div>
             </div>
 
